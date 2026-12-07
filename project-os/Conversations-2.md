@@ -110,3 +110,9 @@ A need, a goal or a piece not built yet is never a problem.
 `Decision:` opens a point that waits on the owner's call, and names that call.
 A plan's points open on `Decision:`, never on `Problem:`, whatever rule 10 lists.
 `Proposal:` and `Your workflow:` follow as before.
+
+### 29 · An address gets an open line
+
+Under each copy box holding an address, one link opens it.
+Its words say what it opens, and the full address stays in the box.
+A file path keeps its copy box alone.
