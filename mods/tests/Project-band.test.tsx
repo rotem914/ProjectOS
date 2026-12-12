@@ -2101,6 +2101,39 @@ describe('the shortcut buttons', () => {
     await ui.unmount()
   })
 
+  // A reply in Hebrew asks the same way, with what each word does written
+  // between the words (owner, 2026-12-13).
+  onEachSurface('a Hebrew reply that asks for words offers them too', async ($, on, surface) => {
+    const kit = install(on, {
+      changed: 3,
+      files: { 'D:/Work/Site/CLAUDE.md': '### `Go commit`\n### `FAST MODE`\n' },
+    })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface, width(surface, 70))
+    const asks = async (answer: string, turnId: string) => {
+      await $.turn.complete({ answer, durationMs: 1200, isAborted: false, turnId, reason: 'answer' })
+      await kit.clock.settle()
+      return (await buttonsOn(ui)).slice(0, 3)
+    }
+
+    expect(await asks('תגיד `fix` ואתקן, `backlog` ואוסיף לרשימה, או `drop`.', 'turn-1')).toEqual([
+      'fix',
+      'backlog',
+      'drop',
+    ])
+    expect((await asks('1) כתוב `Update rule` ואכתוב.\n\n2) תגיד GO ואתחיל.', 'turn-2')).slice(0, 2)).toEqual([
+      'Update rule',
+      'GO',
+    ])
+    // A word in the next sentence, or one no verb asks for, is no button.
+    expect((await asks('תגיד `Alpha` ואתחיל. הקובץ `Beta` נשאר.', 'turn-3'))[0]).toBe('Alpha')
+    expect(await asks('תגיד `Alpha` ואתחיל. הקובץ `Beta` נשאר.', 'turn-4')).not.toContain('Beta')
+    expect(await asks('הקובץ `Beta` נשאר כמו שהוא.', 'turn-5')).not.toContain('Beta')
+    await ui.unmount()
+  })
+
   // A reply that asks for Go commit puts the word at the left, so the row's
   // own Go commit at the far end steps aside until the next message (owner,
   // 2026-11-06). It does not move behind More, and the asked button carries

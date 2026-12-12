@@ -824,6 +824,16 @@ const SAY_CHAINED = /^\s*(?:,|or|\/)\s*`([^`\n]{1,24})`/i
 // The bare form is capitals only, as in "Say GO": a word in prose after "say"
 // ("I would say Fast mode") is no ask. Any other word is asked in backticks.
 const SAY_BARE = /\b[Ss]ay\s+([A-Z]{2,}(?:\s+[A-Z]{2,})?)(?=[\s,.!?;:]|$)/g
+// The same ask in a Hebrew reply (owner, 2026-12-13, on a project whose
+// replies are in Hebrew: "תגיד `fix` ואתקן, `backlog` ואוסיף לרשימה, או
+// `drop`" drew no button). The verb is "say", "write" or "type"; the word
+// itself stays as the owner types it. A Hebrew sentence puts what each word
+// does between the words, so a chained word may follow a few words of prose,
+// up to a comma or "או", inside the same sentence.
+const HE_SAY = '(?<!\\p{L})(?:תגיד|תגידי|אמור|תאמר|כתוב|תכתוב|הקלד|תקליד)'
+const SAY_QUOTED_HE = new RegExp(`${HE_SAY}\\s+\`([^\`\\n]{1,24})\``, 'gu')
+const SAY_CHAINED_HE = /^[^`\n.!?]{0,40}?(?:,\s*(?:או\s+)?|\sאו\s+)`([^`\n]{1,24})`/u
+const SAY_BARE_HE = new RegExp(`${HE_SAY}\\s+([A-Z]{2,}(?:\\s+[A-Z]{2,})?)(?=[\\s,.!?;:]|$)`, 'gu')
 const VERDICTS = /\bfix\s*(?:\/|,)\s*drop\s*(?:\/|,|\s+or)\s*backlog\b/i
 // The line a reply in a mode ends on: fast mode's, or Go conversation's.
 const FAST_FOOTER = /^(?:fast|conversation) mode on\.?$/i
@@ -861,8 +871,19 @@ export function askedWordsIn(answer: string): string[] {
       at += chained[0].length
     }
   }
+  collect(SAY_QUOTED_HE, answer, match => match[1] ?? '')
+  for (const match of answer.matchAll(SAY_QUOTED_HE)) {
+    let at = (match.index ?? 0) + match[0].length
+    for (;;) {
+      const chained = SAY_CHAINED_HE.exec(answer.slice(at))
+      if (chained === null) break
+      found.push({ at, word: chained[1] ?? '' })
+      at += chained[0].length
+    }
+  }
   // "Say Go kit" is read above, so the bare form never reads a lone "Go".
   collect(SAY_BARE, answer.replace(SAY_GO_KIT, ' '), match => match[1] ?? '')
+  collect(SAY_BARE_HE, answer, match => match[1] ?? '')
   const verdicts = VERDICTS.exec(answer)
   if (verdicts !== null) {
     for (const word of VERDICT_WORDS) found.push({ at: verdicts.index, word })
