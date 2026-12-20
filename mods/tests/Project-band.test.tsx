@@ -857,21 +857,6 @@ describe('the label', () => {
     await after.unmount()
   })
 
-  test('a conversation that began in the waiting folder keeps a record of what it did', async ($, on) => {
-    const kit = install(on, { top: null, folder: WAITING })
-
-    await start($, kit)
-    await $.prompt.submit({ text: 'Hello', wait: false, origin: { kind: 'composer' } })
-    await kit.clock.settle()
-
-    // Each line is said to the debug log as it is kept.
-    const kept = kit.world.logs
-
-    expect(kept.some(line => line.includes('session.start cwd='))).toBe(true)
-    expect(kept.some(line => line.includes('pass folder='))).toBe(true)
-    expect(kept.some(line => line.endsWith('first prompt entered'))).toBe(true)
-  })
-
   test('asks git for the name once, however many passes follow', async ($, on) => {
     const kit = install(on)
     const asksForName = () =>
