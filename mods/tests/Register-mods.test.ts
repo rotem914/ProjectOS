@@ -104,11 +104,12 @@ describe('the guards around each part', () => {
 
     expect(register(on, {})).toBeUndefined()
 
-    // Eight hooks from the band, then four from the reply check: the rules
+    // Nine hooks from the band, then four from the reply check: the rules
     // read at session start, the fixes as a reply is kept, the wrap-up box,
     // the question panel.
     expect(eventsOf(registered)).toEqual([
       'session.start',
+      'classic.SessionStart',
       'classic.SessionStart',
       'prompt.submit',
       'session.measure',
@@ -146,6 +147,8 @@ describe('the guards around each part', () => {
     // has no hook there.
     expect(registered.filter(one => one.event === 'classic.SessionStart').map(one => one.matcher)).toEqual([
       { source: ['clear', 'resume', 'compact', 'fork'] },
+      // The desktop app handing a waiting conversation over to its project.
+      { source: ['startup'] },
     ])
   })
 
@@ -171,6 +174,7 @@ describe('the guards around each part', () => {
     // the one hook that writes the failure down.
     expect(eventsOf(registered)).toEqual([
       'session.start',
+      'classic.SessionStart',
       'classic.SessionStart',
       'prompt.submit',
       'session.measure',
@@ -209,6 +213,7 @@ describe('the guards around each part', () => {
     expect(register(on, {})).toBeUndefined()
     expect(eventsOf(registered)).toEqual([
       'session.start',
+      'classic.SessionStart',
       'classic.SessionStart',
       'prompt.submit',
       'session.measure',

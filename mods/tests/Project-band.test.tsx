@@ -860,6 +860,42 @@ describe('the label', () => {
     await ui.unmount()
   })
 
+  // The app says so as a start of its own, with the project's folder, while
+  // the session still names the waiting folder.
+  onEachSurface('once the app hands the conversation over, the row is the project\'s', async ($, on, surface) => {
+    const kit = install(on, { top: null, folder: WAITING, changed: 3 })
+
+    await start($, kit)
+    kit.world.top = 'D:/Work/Site'
+    await $.classic.SessionStart({ source: 'startup', cwd: 'D:\\Work\\Site' })
+    await kit.clock.settle()
+
+    const ui = await bandOn($, surface)
+
+    expect(await wordsOn(ui)).toBe('site-web')
+    expect(await buttonsOn(ui)).toContain('Go commit \u00b7 3')
+    await ui.unmount()
+  })
+
+  test('a conversation that began in the waiting folder keeps a record of its presses', async ($, on) => {
+    const kit = install(on, { top: null, folder: WAITING, isBoxShut: true })
+
+    await start($, kit)
+
+    const ui = await bandOn($, 'terminal')
+
+    await ui.press({ key: 'go-commit' })
+    await kit.clock.settle()
+
+    // Each line is said to the debug log as it is kept.
+    const kept = kit.world.logs
+
+    expect(kept.some(line => line.includes('session.start cwd='))).toBe(true)
+    expect(kept.some(line => line.endsWith('press Go commit'))).toBe(true)
+    expect(kept.some(line => line.includes('submit Go commit entered'))).toBe(true)
+    await ui.unmount()
+  })
+
   test('a box that will not take the words leaves the press as it was', async ($, on) => {
     const kit = install(on, { top: null, folder: WAITING, isBoxShut: true })
 

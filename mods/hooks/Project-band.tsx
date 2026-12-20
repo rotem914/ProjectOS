@@ -104,6 +104,34 @@ const WAITING_LEFT_OUT: readonly string[] = ['Go rule']
 function isWaitingFolder(folder: string): boolean {
   return WAITING_FOLDER.test(folder)
 }
+
+// What a conversation that began in the waiting folder did, in its own
+// words: where the app said it was, each press, and what the press came to.
+// The start screen cannot be seen from the outside, and the owner found its
+// buttons dead twice (2026-12-20), so the row keeps this short record in the
+// plugin's store, the newest lines only, for the kit's maintainer to read.
+// It is written for no other conversation.
+const TRACE_KEY = 'band.trace'
+const TRACE_KEEP = 80
+
+async function trace($: Dollar, what: string): Promise<void> {
+  if (!work.isTraced) {
+    return
+  }
+
+  try {
+    const kept: unknown = await $.store.get(TRACE_KEY)
+    const lines = Array.isArray(kept)
+      ? kept.filter((line): line is string => typeof line === 'string')
+      : []
+
+    lines.push(`${new Date(await $.clock.now()).toISOString()} ${withoutSecrets(what).slice(0, 240)}`)
+    await $.store.set(TRACE_KEY, lines.slice(-TRACE_KEEP))
+    $.ui.log(`project band record: ${withoutSecrets(what).slice(0, 240)}`, { to: 'debug' })
+  } catch {
+    // A record that cannot be written is not worth a failure.
+  }
+}
 // The button that opens the list of the other shortcuts reads as a menu of
 // three dots, one above the other (owner, 2026-10-04). A button's label is
 // text, so the dots are the character for them; the app colors and sizes it
@@ -2968,6 +2996,8 @@ function drawBand(table: Table, look: Look, acts: Acts): RenderElement | null {
 // not in the session's values: a reload that drops the code drops the work.
 const work: {
   startFolder: string
+  /** True for a conversation that began in the app's waiting folder. */
+  isTraced: boolean
   /** The row was asked for at least once, so somebody may be looking. */
   isSeen: boolean
   /** Starts the first pass; set when the session starts. */
@@ -3036,6 +3066,7 @@ const work: {
   hadFacts: boolean
 } = {
   startFolder: '',
+  isTraced: false,
   isSeen: false,
   wake: null,
   bandId: 'above-prompt',
@@ -3183,7 +3214,12 @@ async function folderOf($: Dollar): Promise<string> {
   try {
     const root = nonEmpty(await $.session.root())
 
-    if (root !== undefined) {
+    // A conversation the app has handed over to its project, while the
+    // session still names the waiting folder, is in the project.
+    if (
+      root !== undefined &&
+      !(isWaitingFolder(root) && work.startFolder !== '' && !isWaitingFolder(work.startFolder))
+    ) {
       return root
     }
   } catch {
@@ -3498,6 +3534,14 @@ async function passRepo($: Dollar): Promise<void> {
   const where = folder === '' ? null : await whereOf($, folder, home)
   // The start screen's waiting folder is no project: its name is not shown.
   const isWaiting = where === null && isWaitingFolder(folder)
+
+  // A pass that finds itself in the waiting folder is recorded too, however
+  // the session said it began.
+  if (isWaitingFolder(folder)) {
+    work.isTraced = true
+  }
+
+  await trace($, `pass folder=${folder} top=${where?.top ?? 'none'} waiting=${isWaiting}`)
   const project = isWaiting ? null : await projectOf($, where?.top ?? null, folder)
 
   // Outside a git repository the row is the label alone.
@@ -3920,8 +3964,11 @@ async function fillWaiting($: Dollar, phrase: string): Promise<boolean> {
           ? await $.prompt.fill({ text: words })
           : await $.prompt.fill({ text: `\n${words}`, mode: 'append' })
 
+    await trace($, `fill ${words} filled=${filled.isFilled} refusal=${filled.refusal ?? 'none'}`)
+
     return filled.isFilled
   } catch (error) {
+    await trace($, `fill failed: ${error instanceof Error ? error.message : String(error)}`)
     note($, 'filling the message box failed', error)
 
     return false
@@ -4031,7 +4078,9 @@ async function submitShortcut($: Dollar, phrase: string, columns: number): Promi
     }
 
     try {
+      await trace($, `submit ${sent} sent`)
       await $.prompt.submit({ text: sent, asUser: true })
+      await trace($, `submit ${sent} entered`)
 
       // The row's own words do not pass its hook on prompts, so what a prompt
       // answers is followed here: the Go kit ask is answered, Fast switches
@@ -4052,6 +4101,7 @@ async function submitShortcut($: Dollar, phrase: string, columns: number): Promi
     } catch (error) {
       // A press that did nothing would leave the owner waiting for a commit
       // that never starts.
+      await trace($, `submit ${sent} failed: ${error instanceof Error ? error.message : String(error)}`)
       note($, `submitting ${sent} failed`, error)
       $.ui.toast(`Could not send "${sent}". Type it in the message box instead.`, {
         timeoutMs: LONG_TOAST_MS,
@@ -4454,6 +4504,8 @@ export function registerProjectBand(on: On): void {
   on('session.start', EVERY_SESSION, ($, e, next) => {
     try {
       work.startFolder = e.cwd
+      work.isTraced = isWaitingFolder(e.cwd)
+      void trace($, `session.start cwd=${e.cwd}`)
       work.timer?.cancel()
       work.timer = $.clock.every(REFRESH_MS, () => {
         if (work.isSeen) {
@@ -4485,6 +4537,30 @@ export function registerProjectBand(on: On): void {
       )
     } catch (error) {
       note($, 'starting the new conversation failed', error)
+    }
+
+    return next(e)
+  })
+
+  // The desktop app hands a conversation it kept ready over to the project
+  // the owner picked, and says so as a start of its own, with the project's
+  // folder. The row gathers again there, so the start screen shows the
+  // project and not the waiting folder. Every other start comes with a
+  // session start in the same folder, and changes nothing here.
+  on('classic.SessionStart', { source: ['startup'] }, ($, e, next) => {
+    try {
+      void trace($, `classic startup cwd=${e.cwd}`)
+
+      if (
+        isWaitingFolder(work.startFolder) &&
+        nonEmpty(e.cwd) !== undefined &&
+        !isWaitingFolder(e.cwd)
+      ) {
+        work.startFolder = e.cwd
+        inBackground($, 'the pass after the hand-over failed', () => refresh($))
+      }
+    } catch (error) {
+      note($, 'following the hand-over failed', error)
     }
 
     return next(e)
@@ -4761,17 +4837,23 @@ export function registerProjectBand(on: On): void {
           // for them. The two that push or pull run on in the background:
           // they can take minutes, and nothing should wait that long.
           row = drawBand(table, look, {
-            shortcut: phrase =>
-              submitShortcut($, phrase, columns).catch(error =>
+            shortcut: phrase => {
+              void trace($, `press ${phrase}`)
+
+              return submitShortcut($, phrase, columns).catch(error =>
                 note($, 'a shortcut press failed', error),
-              ),
+              )
+            },
             askPush: () => askPush($).catch(error => note($, 'asking to push failed', error)),
             askUpdate: () =>
               askUpdate($).catch(error => note($, 'asking to update failed', error)),
-            askMore: (phrases, hasUpdate) =>
-              askMore($, phrases, hasUpdate).catch(error =>
+            askMore: (phrases, hasUpdate) => {
+              void trace($, 'press More')
+
+              return askMore($, phrases, hasUpdate).catch(error =>
                 note($, 'opening More failed', error),
-              ),
+              )
+            },
             hideBackup: () =>
               hideBackup($).catch(error => note($, 'hiding the backup words failed', error)),
             recheckHeavy: () =>
