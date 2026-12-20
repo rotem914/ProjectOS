@@ -89,17 +89,17 @@ const SHORTCUTS = [
 ] as const
 const MAIN_SHORTCUT = 'Go commit'
 // The desktop app keeps a conversation ready before anyone asks for one, in
-// a folder of its own under the Claude folder, and moves it into the project
-// the owner picked when his first message enters. Until then the row cannot
-// tell which project that is: the app names only the waiting folder. So the
-// start screen shows no name and no counts, and offers the kit's shortcuts as
-// they are, Go commit and Fast mode in the row and the rest behind More
-// (owner, 2026-12-20: "all I care about there is the shortcuts"). The project
-// answers to the words once the conversation is in it. Go rule is the old
-// name of a word that is only ever asked for, and Compact has nothing to
-// compact before the first message, so neither is offered there.
+// a folder of its own under the Claude folder, and hands it over to the
+// project the owner picked. Until his first message enters, that
+// conversation has not started, and Claude Code lets a plugin neither write
+// in the message box nor send: a fill is refused "until the session
+// starts", and words the row submits never enter. Worse, they leave the
+// waiting conversation busy, so the app cannot hand it over and throws it
+// away, row and all (owner, 2026-12-21: "after a press the bar just
+// disappears"; read off the record below). So until the first message the
+// row offers no button that sends words, and shows no name for the waiting
+// folder. The buttons come with the first message.
 const WAITING_FOLDER = /[\\/]\.claude[\\/]spares[\\/][^\\/]+[\\/]?$/
-const WAITING_LEFT_OUT: readonly string[] = ['Go rule']
 
 function isWaitingFolder(folder: string): boolean {
   return WAITING_FOLDER.test(folder)
@@ -2166,18 +2166,19 @@ function planOf(
   // the asked button carries its count.
   const isCommitAsked = askedOf(known).some(isCommitWord)
   const canCommit = canCommitOf(known)
-  // The start screen's conversation is in no project yet: see WAITING_FOLDER.
-  const isWaiting = !isInRepo && known.isWaiting === true
-  const hasMain = isWaiting || (canCommit && !isCommitAsked)
+  // A conversation the app keeps ready has not started: see WAITING_FOLDER.
+  const canSend = known.isUnstarted !== true
+  const hasMain = canSend && canCommit && !isCommitAsked
   // Go conversation is a mode only where the project carries its shortcut.
   // While it is on, the button that switches it off stands where Fast mode
   // does, in the row and behind More, and the list no longer offers the
   // mode (owner, 2026-11-12).
   const isTalking =
     isInRepo && known.isConversation === true && known.shortcuts.includes(CONVERSATION_SHORTCUT)
-  const hasFast = isWaiting || (isInRepo && (isTalking || known.shortcuts.includes(FAST_SHORTCUT)))
+  const hasFast =
+    canSend && isInRepo && (isTalking || known.shortcuts.includes(FAST_SHORTCUT))
   const fastPhrase = isTalking ? CONVERSATION_SHORTCUT : FAST_SHORTCUT
-  const others: string[] = isInRepo
+  const others: string[] = isInRepo && canSend
     ? [
         ...SHORTCUTS.filter(
           phrase =>
@@ -2196,18 +2197,7 @@ function planOf(
           ? [UPDATE_SHORTCUT]
           : []),
       ]
-    : isWaiting
-      ? [
-          ...SHORTCUTS.filter(
-            phrase =>
-              phrase !== MAIN_SHORTCUT &&
-              phrase !== FAST_SHORTCUT &&
-              phrase !== UPDATE_SHORTCUT &&
-              !WAITING_LEFT_OUT.includes(phrase),
-          ),
-          ...(known.hasResearch === true ? [RESEARCH_SHORTCUT] : []),
-        ]
-      : []
+    : []
   const canPush = pushTarget(known.repo) !== null
   const canUpdate = isInRepo && known.pluginUpdate !== null
   const fastLabel = sendingOr(
@@ -2998,6 +2988,8 @@ const work: {
   startFolder: string
   /** True for a conversation that began in the app's waiting folder. */
   isTraced: boolean
+  /** True for such a conversation until its first prompt enters. */
+  isUnstarted: boolean
   /** The row was asked for at least once, so somebody may be looking. */
   isSeen: boolean
   /** Starts the first pass; set when the session starts. */
@@ -3067,6 +3059,7 @@ const work: {
 } = {
   startFolder: '',
   isTraced: false,
+  isUnstarted: false,
   isSeen: false,
   wake: null,
   bandId: 'above-prompt',
@@ -3546,13 +3539,6 @@ async function passRepo($: Dollar): Promise<void> {
 
   // Outside a git repository the row is the label alone.
   if (where === null) {
-    const hasResearch = isWaiting
-      ? await $.command.list().then(
-          listed => listed.some(one => one.name === RESEARCH_COMMAND),
-          () => false,
-        )
-      : false
-
     await writeFacts($, now =>
       now === null
         ? now
@@ -3565,8 +3551,7 @@ async function passRepo($: Dollar): Promise<void> {
             heavy: null,
             backup: null,
             server: null,
-            isWaiting,
-            ...(isWaiting ? { hasResearch } : {}),
+            isUnstarted: work.isUnstarted,
           },
     )
 
@@ -3643,7 +3628,7 @@ async function passRepo($: Dollar): Promise<void> {
       ...now,
       repo: { ...part, ...(counted.isDone ? (counted.count ?? NOT_COUNTED) : shown) },
       shortcuts,
-      isWaiting: false,
+      isUnstarted: work.isUnstarted,
       isUpdateByLink,
       hasKit,
       kitCommit,
@@ -3940,41 +3925,6 @@ async function isTooSoon($: Dollar, askedAt: number): Promise<boolean> {
   return age >= 0 && age < CONFIRM_GUARD_MS
 }
 
-// True when the press was answered by filling the message box: only in the
-// app's waiting folder, asked of the session as it stands now, so a
-// conversation that has just moved into its project sends as everywhere. What
-// he already typed there is kept, with the words on a line of their own.
-async function fillWaiting($: Dollar, phrase: string): Promise<boolean> {
-  try {
-    if (!isWaitingFolder(await folderOf($))) {
-      return false
-    }
-
-    const words = phrase === RESEARCH_SHORTCUT ? `${RESEARCH_SHORTCUT} ` : sentOf(phrase, false)
-    // A box that cannot be read is not written over: the words go after
-    // whatever it holds.
-    const held = await $.prompt.read().then(
-      box => box.text,
-      () => null,
-    )
-    const filled =
-      held === null
-        ? await $.prompt.fill({ text: words, mode: 'append' })
-        : held.trim() === ''
-          ? await $.prompt.fill({ text: words })
-          : await $.prompt.fill({ text: `\n${words}`, mode: 'append' })
-
-    await trace($, `fill ${words} filled=${filled.isFilled} refusal=${filled.refusal ?? 'none'}`)
-
-    return filled.isFilled
-  } catch (error) {
-    await trace($, `fill failed: ${error instanceof Error ? error.message : String(error)}`)
-    note($, 'filling the message box failed', error)
-
-    return false
-  }
-}
-
 async function submitShortcut($: Dollar, phrase: string, columns: number): Promise<void> {
   const now = await $.clock.now()
   const last = work.lastShortcut
@@ -3996,15 +3946,6 @@ async function submitShortcut($: Dollar, phrase: string, columns: number): Promi
   if ((await read($, ask)) !== null) {
     await closeAsk($)
     await ringBack($, ['more'], columns)
-  }
-
-  // On the app's start screen the conversation is not in a project yet, and
-  // only the owner's own Enter moves it there: words the row submits itself
-  // never start it (owner, 2026-12-20: the buttons did nothing there). So a
-  // press puts the words in the message box, and his Enter sends them the
-  // app's own way. A box that will not take them leaves the press as it was.
-  if (await fillWaiting($, phrase)) {
-    return
   }
 
   // Compact is a command, not words for the model: it is run as the owner
@@ -4505,6 +4446,7 @@ export function registerProjectBand(on: On): void {
     try {
       work.startFolder = e.cwd
       work.isTraced = isWaitingFolder(e.cwd)
+      work.isUnstarted = work.isTraced
       void trace($, `session.start cwd=${e.cwd}`)
       work.timer?.cancel()
       work.timer = $.clock.every(REFRESH_MS, () => {
@@ -4586,6 +4528,16 @@ export function registerProjectBand(on: On): void {
       if (!('drop' in entered)) {
         work.prompts += 1
         inBackground($, 'clearing the asked words failed', () => setAsked($, []))
+
+        // The first prompt to enter starts a conversation the app kept
+        // ready: from here the row's buttons can send.
+        if (work.isUnstarted) {
+          work.isUnstarted = false
+          void trace($, 'first prompt entered')
+          inBackground($, 'writing the start failed', () =>
+            writeFacts($, now => (now === null ? now : { ...now, isUnstarted: false })),
+          )
+        }
       }
 
       const isFast = fastAfter(e.text, work.isFast)

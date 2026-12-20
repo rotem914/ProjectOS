@@ -168,12 +168,12 @@ export type ProjectBandFacts = {
    */
   backupHidden?: number | null
   /**
-   * True while the conversation sits in the desktop app's waiting folder,
-   * before the first message moves it into a project: the row then offers the
-   * kit's shortcuts as they are, with no name and no counts. No such key
-   * reads the same as false.
+   * True for a conversation the desktop app kept ready, until its first
+   * prompt enters: Claude Code lets a plugin send nothing before that, so the
+   * row offers no button that sends words. No such key reads the same as
+   * false.
    */
-  isWaiting?: boolean
+  isUnstarted?: boolean
 }
 
 /**

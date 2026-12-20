@@ -163,9 +163,6 @@ type World = {
   toasts: string[]
   statuses: (string | undefined)[]
   prompts: { text: string; origin: unknown }[]
-  /** The message box: what it holds, and whether it takes a fill. */
-  box: string
-  isBoxShut: boolean
   logs: string[]
   /**
    * The ZIPs and other files in the project's backups folder, each with its
@@ -270,8 +267,6 @@ function worldOf(changes: Partial<World> = {}): World {
     toasts: [],
     statuses: [],
     prompts: [],
-    box: '',
-    isBoxShut: false,
     logs: [],
     backups: null,
     listed: [],
@@ -518,17 +513,6 @@ function install(on: On, changes: Partial<World> = {}): Kit {
     }
 
     return { deny: `ENOENT: no such directory, scandir '${e.path ?? ''}'` }
-  })
-  // The message box of the test: it takes a fill unless it is shut, as the
-  // engine's own answers where no box is drawn.
-  on('prompt.fill', (_, e) => {
-    if (world.isBoxShut) {
-      return { isFilled: false, refusal: 'no_composer' as const, text: '', cursor: 0 }
-    }
-
-    world.box = e.mode === 'append' ? world.box + e.text : e.text
-
-    return { isFilled: true, text: world.box, cursor: world.box.length }
   })
   on('prompt.submit', async (_, e) => {
     // A hook that throws is skipped, and nothing beneath it answers: that is
@@ -833,7 +817,7 @@ describe('the label', () => {
 
   // The desktop app's start screen: a conversation kept ready in a folder of
   // its own, before the first message moves it into the project.
-  onEachSurface('in the app\'s waiting folder it offers the shortcuts, with no name', async ($, on, surface) => {
+  onEachSurface('in the app\'s waiting folder it shows no name and no button', async ($, on, surface) => {
     const kit = install(on, { top: null, folder: WAITING })
 
     await start($, kit)
@@ -841,22 +825,7 @@ describe('the label', () => {
     const ui = await bandOn($, surface)
 
     expect(await wordsOn(ui)).toBe('')
-    expect(await buttonsOn(ui)).toEqual(['Go commit', 'Fast mode', '\u22ee'])
-    await ui.unmount()
-  })
-
-  // Words the row submits itself never start that conversation: only the
-  // owner's own Enter moves it into the project.
-  onEachSurface('a press in the waiting folder puts the words in the message box', async ($, on, surface) => {
-    const kit = install(on, { top: null, folder: WAITING })
-
-    await start($, kit)
-
-    const ui = await bandOn($, surface)
-
-    await ui.press({ key: 'fast-mode' })
-    expect(kit.world.box).toBe('FAST ON')
-    expect(kit.world.prompts).toEqual([])
+    expect(await buttonsOn(ui)).toEqual([])
     await ui.unmount()
   })
 
@@ -872,40 +841,35 @@ describe('the label', () => {
 
     const ui = await bandOn($, surface)
 
-    expect(await wordsOn(ui)).toBe('site-web')
-    expect(await buttonsOn(ui)).toContain('Go commit \u00b7 3')
+    // The project's name and counts, and no button that sends words: the
+    // conversation has not started, and words sent now would never enter.
+    expect(await wordsOn(ui)).toContain('site-web')
+    expect(await buttonsOn(ui)).toEqual([])
     await ui.unmount()
+
+    // His first message starts it, and the buttons come.
+    await $.prompt.submit({ text: 'Hello', wait: false, origin: { kind: 'composer' } })
+    await kit.clock.settle()
+
+    const after = await bandOn($, surface)
+
+    expect(await buttonsOn(after)).toContain('Go commit \u00b7 3')
+    await after.unmount()
   })
 
-  test('a conversation that began in the waiting folder keeps a record of its presses', async ($, on) => {
-    const kit = install(on, { top: null, folder: WAITING, isBoxShut: true })
+  test('a conversation that began in the waiting folder keeps a record of what it did', async ($, on) => {
+    const kit = install(on, { top: null, folder: WAITING })
 
     await start($, kit)
-
-    const ui = await bandOn($, 'terminal')
-
-    await ui.press({ key: 'go-commit' })
+    await $.prompt.submit({ text: 'Hello', wait: false, origin: { kind: 'composer' } })
     await kit.clock.settle()
 
     // Each line is said to the debug log as it is kept.
     const kept = kit.world.logs
 
     expect(kept.some(line => line.includes('session.start cwd='))).toBe(true)
-    expect(kept.some(line => line.endsWith('press Go commit'))).toBe(true)
-    expect(kept.some(line => line.includes('submit Go commit entered'))).toBe(true)
-    await ui.unmount()
-  })
-
-  test('a box that will not take the words leaves the press as it was', async ($, on) => {
-    const kit = install(on, { top: null, folder: WAITING, isBoxShut: true })
-
-    await start($, kit)
-
-    const ui = await bandOn($, 'terminal')
-
-    await ui.press({ key: 'go-commit' })
-    expect(kit.world.prompts.map(prompt => prompt.text)).toEqual(['Go commit'])
-    await ui.unmount()
+    expect(kept.some(line => line.includes('pass folder='))).toBe(true)
+    expect(kept.some(line => line.endsWith('first prompt entered'))).toBe(true)
   })
 
   test('asks git for the name once, however many passes follow', async ($, on) => {
