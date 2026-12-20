@@ -3896,6 +3896,38 @@ async function isTooSoon($: Dollar, askedAt: number): Promise<boolean> {
   return age >= 0 && age < CONFIRM_GUARD_MS
 }
 
+// True when the press was answered by filling the message box: only in the
+// app's waiting folder, asked of the session as it stands now, so a
+// conversation that has just moved into its project sends as everywhere. What
+// he already typed there is kept, with the words on a line of their own.
+async function fillWaiting($: Dollar, phrase: string): Promise<boolean> {
+  try {
+    if (!isWaitingFolder(await folderOf($))) {
+      return false
+    }
+
+    const words = phrase === RESEARCH_SHORTCUT ? `${RESEARCH_SHORTCUT} ` : sentOf(phrase, false)
+    // A box that cannot be read is not written over: the words go after
+    // whatever it holds.
+    const held = await $.prompt.read().then(
+      box => box.text,
+      () => null,
+    )
+    const filled =
+      held === null
+        ? await $.prompt.fill({ text: words, mode: 'append' })
+        : held.trim() === ''
+          ? await $.prompt.fill({ text: words })
+          : await $.prompt.fill({ text: `\n${words}`, mode: 'append' })
+
+    return filled.isFilled
+  } catch (error) {
+    note($, 'filling the message box failed', error)
+
+    return false
+  }
+}
+
 async function submitShortcut($: Dollar, phrase: string, columns: number): Promise<void> {
   const now = await $.clock.now()
   const last = work.lastShortcut
@@ -3917,6 +3949,15 @@ async function submitShortcut($: Dollar, phrase: string, columns: number): Promi
   if ((await read($, ask)) !== null) {
     await closeAsk($)
     await ringBack($, ['more'], columns)
+  }
+
+  // On the app's start screen the conversation is not in a project yet, and
+  // only the owner's own Enter moves it there: words the row submits itself
+  // never start it (owner, 2026-12-20: the buttons did nothing there). So a
+  // press puts the words in the message box, and his Enter sends them the
+  // app's own way. A box that will not take them leaves the press as it was.
+  if (await fillWaiting($, phrase)) {
+    return
   }
 
   // Compact is a command, not words for the model: it is run as the owner

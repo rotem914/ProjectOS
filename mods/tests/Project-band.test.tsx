@@ -33,6 +33,10 @@ const MARK = 4
 // The cells the desktop row gives the drawing before the name, and its gap.
 const MARK_CELLS = 4
 
+// The desktop app's waiting folder, where a conversation sits before the
+// first message moves it into the project.
+const WAITING = 'C:\\Users\\Dana\\.claude\\spares\\spare-C30uzG'
+
 const KIT_HEADINGS = [
   '# Project rules',
   '',
@@ -159,6 +163,9 @@ type World = {
   toasts: string[]
   statuses: (string | undefined)[]
   prompts: { text: string; origin: unknown }[]
+  /** The message box: what it holds, and whether it takes a fill. */
+  box: string
+  isBoxShut: boolean
   logs: string[]
   /**
    * The ZIPs and other files in the project's backups folder, each with its
@@ -263,6 +270,8 @@ function worldOf(changes: Partial<World> = {}): World {
     toasts: [],
     statuses: [],
     prompts: [],
+    box: '',
+    isBoxShut: false,
     logs: [],
     backups: null,
     listed: [],
@@ -509,6 +518,17 @@ function install(on: On, changes: Partial<World> = {}): Kit {
     }
 
     return { deny: `ENOENT: no such directory, scandir '${e.path ?? ''}'` }
+  })
+  // The message box of the test: it takes a fill unless it is shut, as the
+  // engine's own answers where no box is drawn.
+  on('prompt.fill', (_, e) => {
+    if (world.isBoxShut) {
+      return { isFilled: false, refusal: 'no_composer' as const, text: '', cursor: 0 }
+    }
+
+    world.box = e.mode === 'append' ? world.box + e.text : e.text
+
+    return { isFilled: true, text: world.box, cursor: world.box.length }
   })
   on('prompt.submit', async (_, e) => {
     // A hook that throws is skipped, and nothing beneath it answers: that is
@@ -814,10 +834,7 @@ describe('the label', () => {
   // The desktop app's start screen: a conversation kept ready in a folder of
   // its own, before the first message moves it into the project.
   onEachSurface('in the app\'s waiting folder it offers the shortcuts, with no name', async ($, on, surface) => {
-    const kit = install(on, {
-      top: null,
-      folder: 'C:\\Users\\Dana\\.claude\\spares\\spare-C30uzG',
-    })
+    const kit = install(on, { top: null, folder: WAITING })
 
     await start($, kit)
 
@@ -825,6 +842,33 @@ describe('the label', () => {
 
     expect(await wordsOn(ui)).toBe('')
     expect(await buttonsOn(ui)).toEqual(['Go commit', 'Fast mode', '\u22ee'])
+    await ui.unmount()
+  })
+
+  // Words the row submits itself never start that conversation: only the
+  // owner's own Enter moves it into the project.
+  onEachSurface('a press in the waiting folder puts the words in the message box', async ($, on, surface) => {
+    const kit = install(on, { top: null, folder: WAITING })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    await ui.press({ key: 'fast-mode' })
+    expect(kit.world.box).toBe('FAST ON')
+    expect(kit.world.prompts).toEqual([])
+    await ui.unmount()
+  })
+
+  test('a box that will not take the words leaves the press as it was', async ($, on) => {
+    const kit = install(on, { top: null, folder: WAITING, isBoxShut: true })
+
+    await start($, kit)
+
+    const ui = await bandOn($, 'terminal')
+
+    await ui.press({ key: 'go-commit' })
+    expect(kit.world.prompts.map(prompt => prompt.text)).toEqual(['Go commit'])
     await ui.unmount()
   })
 
