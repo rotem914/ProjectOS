@@ -88,6 +88,22 @@ const SHORTCUTS = [
   'GO visual qa',
 ] as const
 const MAIN_SHORTCUT = 'Go commit'
+// The desktop app keeps a conversation ready before anyone asks for one, in
+// a folder of its own under the Claude folder, and moves it into the project
+// the owner picked when his first message enters. Until then the row cannot
+// tell which project that is: the app names only the waiting folder. So the
+// start screen shows no name and no counts, and offers the kit's shortcuts as
+// they are, Go commit and Fast mode in the row and the rest behind More
+// (owner, 2026-12-20: "all I care about there is the shortcuts"). The project
+// answers to the words once the conversation is in it. Go rule is the old
+// name of a word that is only ever asked for, and Compact has nothing to
+// compact before the first message, so neither is offered there.
+const WAITING_FOLDER = /[\\/]\.claude[\\/]spares[\\/][^\\/]+[\\/]?$/
+const WAITING_LEFT_OUT: readonly string[] = ['Go rule']
+
+function isWaitingFolder(folder: string): boolean {
+  return WAITING_FOLDER.test(folder)
+}
 // The button that opens the list of the other shortcuts reads as a menu of
 // three dots, one above the other (owner, 2026-10-04). A button's label is
 // text, so the dots are the character for them; the app colors and sizes it
@@ -2122,14 +2138,16 @@ function planOf(
   // the asked button carries its count.
   const isCommitAsked = askedOf(known).some(isCommitWord)
   const canCommit = canCommitOf(known)
-  const hasMain = canCommit && !isCommitAsked
+  // The start screen's conversation is in no project yet: see WAITING_FOLDER.
+  const isWaiting = !isInRepo && known.isWaiting === true
+  const hasMain = isWaiting || (canCommit && !isCommitAsked)
   // Go conversation is a mode only where the project carries its shortcut.
   // While it is on, the button that switches it off stands where Fast mode
   // does, in the row and behind More, and the list no longer offers the
   // mode (owner, 2026-11-12).
   const isTalking =
     isInRepo && known.isConversation === true && known.shortcuts.includes(CONVERSATION_SHORTCUT)
-  const hasFast = isInRepo && (isTalking || known.shortcuts.includes(FAST_SHORTCUT))
+  const hasFast = isWaiting || (isInRepo && (isTalking || known.shortcuts.includes(FAST_SHORTCUT)))
   const fastPhrase = isTalking ? CONVERSATION_SHORTCUT : FAST_SHORTCUT
   const others: string[] = isInRepo
     ? [
@@ -2150,7 +2168,18 @@ function planOf(
           ? [UPDATE_SHORTCUT]
           : []),
       ]
-    : []
+    : isWaiting
+      ? [
+          ...SHORTCUTS.filter(
+            phrase =>
+              phrase !== MAIN_SHORTCUT &&
+              phrase !== FAST_SHORTCUT &&
+              phrase !== UPDATE_SHORTCUT &&
+              !WAITING_LEFT_OUT.includes(phrase),
+          ),
+          ...(known.hasResearch === true ? [RESEARCH_SHORTCUT] : []),
+        ]
+      : []
   const canPush = pushTarget(known.repo) !== null
   const canUpdate = isInRepo && known.pluginUpdate !== null
   const fastLabel = sendingOr(
@@ -3467,10 +3496,19 @@ async function passRepo($: Dollar): Promise<void> {
   const home = await homeOf($)
   const folder = await folderOf($)
   const where = folder === '' ? null : await whereOf($, folder, home)
-  const project = await projectOf($, where?.top ?? null, folder)
+  // The start screen's waiting folder is no project: its name is not shown.
+  const isWaiting = where === null && isWaitingFolder(folder)
+  const project = isWaiting ? null : await projectOf($, where?.top ?? null, folder)
 
   // Outside a git repository the row is the label alone.
   if (where === null) {
+    const hasResearch = isWaiting
+      ? await $.command.list().then(
+          listed => listed.some(one => one.name === RESEARCH_COMMAND),
+          () => false,
+        )
+      : false
+
     await writeFacts($, now =>
       now === null
         ? now
@@ -3483,6 +3521,8 @@ async function passRepo($: Dollar): Promise<void> {
             heavy: null,
             backup: null,
             server: null,
+            isWaiting,
+            ...(isWaiting ? { hasResearch } : {}),
           },
     )
 
@@ -3559,6 +3599,7 @@ async function passRepo($: Dollar): Promise<void> {
       ...now,
       repo: { ...part, ...(counted.isDone ? (counted.count ?? NOT_COUNTED) : shown) },
       shortcuts,
+      isWaiting: false,
       isUpdateByLink,
       hasKit,
       kitCommit,

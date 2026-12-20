@@ -811,6 +811,23 @@ describe('the label', () => {
     await ui.unmount()
   })
 
+  // The desktop app's start screen: a conversation kept ready in a folder of
+  // its own, before the first message moves it into the project.
+  onEachSurface('in the app\'s waiting folder it offers the shortcuts, with no name', async ($, on, surface) => {
+    const kit = install(on, {
+      top: null,
+      folder: 'C:\\Users\\Dana\\.claude\\spares\\spare-C30uzG',
+    })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await wordsOn(ui)).toBe('')
+    expect(await buttonsOn(ui)).toEqual(['Go commit', 'Fast mode', '\u22ee'])
+    await ui.unmount()
+  })
+
   test('asks git for the name once, however many passes follow', async ($, on) => {
     const kit = install(on)
     const asksForName = () =>
