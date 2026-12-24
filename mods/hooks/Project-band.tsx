@@ -2051,8 +2051,8 @@ function buttonTextOf(
 // Go commit carries the count of files waiting, after a middle dot (owner,
 // 2026-10-03). With nothing waiting, or before git has answered, it reads the
 // phrase alone. The files another chat changed are counted apart, with an
-// "e" for elsewhere (owner, 2026-11-12): "Go commit · 7 e" when none of the
-// waiting files is this conversation's, and "Go commit · 3 · 7 e" when
+// "e" for elsewhere (owner, 2026-11-12): "Go commit · 7e" when none of the
+// waiting files is this conversation's, and "Go commit · 3 · 7e" when
 // three of them are, this conversation's count first.
 function commitLabelOf(known: ProjectBandFacts): string {
   const files = known.repo?.files ?? 0
@@ -2068,8 +2068,8 @@ function commitLabelOf(known: ProjectBandFacts): string {
   }
 
   return others === files
-    ? `${MAIN_SHORTCUT} · ${others} e`
-    : `${MAIN_SHORTCUT} · ${files - others} · ${others} e`
+    ? `${MAIN_SHORTCUT} · ${others}e`
+    : `${MAIN_SHORTCUT} · ${files - others} · ${others}e`
 }
 
 function canCommitOf(known: ProjectBandFacts): boolean {

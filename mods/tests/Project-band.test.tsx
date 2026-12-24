@@ -1250,7 +1250,7 @@ describe('whose the waiting files are', () => {
 
     const ui = await bandOn($, surface)
 
-    expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 3 e', '\u22ee'])
+    expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 3e', '\u22ee'])
     await ui.unmount()
   })
 
@@ -1267,7 +1267,7 @@ describe('whose the waiting files are', () => {
 
     const ui = await bandOn($, surface)
 
-    expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 1 \u00b7 3 e', '\u22ee'])
+    expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 1 \u00b7 3e', '\u22ee'])
     await ui.unmount()
   })
 
@@ -1303,19 +1303,19 @@ describe('whose the waiting files are', () => {
     await anotherChatWrites(kit, [fileOf(4)])
     kit.world.changed = 5
     await endTurn($, kit)
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 1 \u00b7 4 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 1 \u00b7 4e')
 
     // This conversation writes a file the other chat had changed: both
     // changed it now, and it is counted as this conversation's.
     await kit.clock.advance(60_000)
     await toolWrites($, kit, [fileOf(0)])
     await endTurn($, kit)
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 2 \u00b7 3 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 2 \u00b7 3e')
 
     // What the other chat writes again after that stays this conversation's too.
     await anotherChatWrites(kit, [fileOf(0)])
     await endTurn($, kit)
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 2 \u00b7 3 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 2 \u00b7 3e')
 
     // Committed files leave both counts.
     kit.world.changed = 0
@@ -1338,7 +1338,7 @@ describe('whose the waiting files are', () => {
     await anotherChatWrites(kit, [fileOf(3)])
     kit.world.changed = 4
     await endTurn($, kit)
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 3 \u00b7 1 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 3 \u00b7 1e')
     await ui.unmount()
   })
 
@@ -1361,7 +1361,7 @@ describe('whose the waiting files are', () => {
 
     const ui = await bandOn($, 'desktop')
 
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 1 \u00b7 3 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 1 \u00b7 3e')
     await ui.unmount()
   })
 
@@ -1383,7 +1383,7 @@ describe('whose the waiting files are', () => {
     await kit.clock.advance(60_000)
     await $.classic.SessionStart({ source: 'clear', cwd: kit.world.folder })
     await kit.clock.settle()
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 2 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 2e')
     await ui.unmount()
   })
 
@@ -1395,7 +1395,7 @@ describe('whose the waiting files are', () => {
 
     const ui = await bandOn($, 'desktop')
 
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 2 \u00b7 1 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 2 \u00b7 1e')
     await ui.unmount()
   })
 
@@ -1407,7 +1407,7 @@ describe('whose the waiting files are', () => {
 
     const ui = await bandOn($, 'desktop')
 
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 1 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 1e')
 
     // This conversation deletes another in the same folder: the folder is
     // written by its tool.
@@ -1432,7 +1432,7 @@ describe('whose the waiting files are', () => {
 
     const ui = await bandOn($, 'desktop')
 
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 4 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 4e')
     await ui.unmount()
   })
 
@@ -1448,7 +1448,7 @@ describe('whose the waiting files are', () => {
 
     kit.world.changed = 300
     await endTurn($, kit)
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 300 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 300e')
     await ui.unmount()
   })
 
@@ -1460,7 +1460,7 @@ describe('whose the waiting files are', () => {
 
     const ui = await bandOn($, 'desktop')
 
-    expect(await commitOn(ui)).toBe('Go commit \u00b7 3 e')
+    expect(await commitOn(ui)).toBe('Go commit \u00b7 3e')
     await ui.unmount()
   })
 
