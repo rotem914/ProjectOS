@@ -1936,6 +1936,36 @@ console.log('path-guard: the client\'s folder in an external project');
     t('a PowerShell write', at(root, ps('Set-Content acme-app\\CLAUDE.md -Value x')), true);
     t('an inline script that writes it', at(root, bash(`python -c "open('acme-app/CLAUDE.md','w').write('x')"`)), true);
     t('after a cd into the client\'s folder', at(root, bash('cd acme-app && echo x > CLAUDE.md')), true);
+    // A copy or a move that names only the folder lands each source there
+    // under the source's own name, which the command never spells.
+    t('a copy into the client\'s folder, named by the folder alone', at(root, bash('cp CLAUDE.md acme-app/')), true);
+    tWhy('and the reason names what lands there', at(root, bash('cp CLAUDE.md acme-app/')), '"claude.md"');
+    t('the folder with no closing slash', at(root, bash('cp CLAUDE.md acme-app')), true);
+    t('a folder of ours copied whole', at(root, bash('cp -r project-os acme-app/')), true);
+    t('into a folder deeper in the client\'s tree, beside a plain file', at(root, bash('cp notes.txt CLAUDE.md acme-app/src')), true);
+    t('a move', at(root, bash('mv CLAUDE.md acme-app/')), true);
+    t('rsync', at(root, bash('rsync -a project-os acme-app/')), true);
+    t('install', at(root, bash('install -m 644 CLAUDE.md acme-app/')), true);
+    t('cp with the folder named first', at(root, bash('cp -t acme-app CLAUDE.md')), true);
+    t('from inside the client\'s folder, into the dot', at(root, bash('cd acme-app && cp ../CLAUDE.md .')), true);
+    t('everything in the owner\'s folder, by a dot', at(root, bash('cp -r . acme-app/')), true);
+    t('everything in it, by a wildcard', at(root, bash('cp -r ./* acme-app/')), true);
+    t('a link made in the client\'s folder', at(root, bash(`ln -s ${root}/CLAUDE.md acme-app/`)), true);
+    t('PowerShell Copy-Item', at(root, ps('Copy-Item CLAUDE.md acme-app\\')), true);
+    t('Copy-Item with both folders named', at(root, ps('Copy-Item -Path project-os -Destination acme-app -Recurse')), true);
+    t('Move-Item', at(root, ps('Move-Item CLAUDE.md acme-app')), true);
+    t('xcopy of a file', at(root, ps('xcopy CLAUDE.md acme-app\\')), true);
+    t('xcopy of the owner\'s folder', at(root, ps('xcopy . acme-app /E')), true);
+    t('robocopy of one named file', at(root, ps('robocopy . acme-app CLAUDE.md')), true);
+    t('robocopy of the whole folder', at(root, ps('robocopy . acme-app /E')), true);
+    t('a plain file copied into the client\'s folder passes', at(root, bash('cp notes.txt acme-app/')), false);
+    t('the client\'s own file copied within its folder passes', at(root, bash('cp acme-app/src/app.js acme-app/docs/')), false);
+    t('a client\'s file moved out to the owner\'s folder passes', at(root, bash('mv acme-app/src/app.js .tmp/')), false);
+    t('a file of ours copied within the owner\'s folder passes', at(root, bash('cp CLAUDE.md .tmp/')), false);
+    t('robocopy of a plain file passes', at(root, ps('robocopy . acme-app notes.txt')), false);
+    // The limit, stated: a copy that gives the file a client's name is read
+    // by that name. What a file holds is for the check before a commit.
+    t('a copy to a file name of the client\'s is read by that name', at(root, bash('cp CLAUDE.md acme-app/notes.txt')), false);
     t('a file whose name only holds the word is the client\'s', at(root, write(`${root}/acme-app/docs/claude.md.txt`)), false);
     t('a folder whose name only holds the word is the client\'s', at(root, write(`${root}/acme-app/src/project-os-notes/a.js`)), false);
     t('a commit in the client\'s repository is no write of ours', at(root, bash('git -C acme-app commit -m "Fix the header"')), false);
@@ -1963,6 +1993,8 @@ console.log('path-guard: the client\'s folder in an external project');
       t('a CLAUDE.md the client\'s repository tracks is theirs to edit', at(theirs, write(`${theirs}/acme-app/CLAUDE.md`)), false);
       t('in other letters\' case too', at(theirs, write(`${theirs}/acme-app/claude.md`)), false);
       t('a new file in the .claude folder they track is theirs', at(theirs, write(`${theirs}/acme-app/.claude/commands/new.md`)), false);
+      t('a copy over the CLAUDE.md they track passes', at(theirs, bash('cp .tmp/CLAUDE.md acme-app/')), false);
+      t('a copy of it to a folder where they track none is refused', at(theirs, bash('cp acme-app/CLAUDE.md acme-app/src/')), true);
       t('a CLAUDE.md they do not track, deeper, is still refused', at(theirs, write(`${theirs}/acme-app/packages/web/CLAUDE.md`)), true);
       t('a project-os folder they do not track is still refused', at(theirs, write(`${theirs}/acme-app/project-os/Map.md`)), true);
       t('an .mcp.json they do not track is still refused', at(theirs, write(`${theirs}/acme-app/.mcp.json`)), true);
@@ -1972,6 +2004,8 @@ console.log('path-guard: the client\'s folder in an external project');
       const internal = project({ setting: null });
       t('with no setting, a CLAUDE.md in a subfolder passes as it always did', at(internal, write(`${internal}/acme-app/CLAUDE.md`)), false);
       t('and a .claude file there', at(internal, write(`${internal}/acme-app/.claude/launch.json`)), false);
+      t('and a copy named by the folder alone', at(internal, bash('cp CLAUDE.md acme-app/')), false);
+      t('and a copy of everything', at(internal, bash('cp -r . acme-app/')), false);
       const named = (setting, extra = {}) => project({ setting, ...extra });
       for (const [what, setting] of [
         ['a folder above the project', { folder: '../elsewhere' }],

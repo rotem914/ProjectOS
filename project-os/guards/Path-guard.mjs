@@ -1233,6 +1233,68 @@ function clientFolderReason(full, what) {
   return `the client's folder: ${what || 'this command'} writes "${rel}" into "${folder}", the client's repository, and "${ours}" is a name of ProjectOS's or Claude's own that their repository does not carry`;
 }
 
+/** Whether `p`, a path on disk or null, is a folder. Never throws. */
+function isFolderOnDisk(p) {
+  try {
+    return Boolean(p) && fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The names of ours that folder `dir` holds, lower-cased; none when it cannot be read. */
+function ourNamesIn(dir) {
+  try {
+    return fs.readdirSync(dir).map((name) => name.toLowerCase()).filter((name) => OUR_FOLDERS.has(name) || OUR_FILES.has(name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A copy or a move whose destination is a folder lands each source there
+ * under the source's own name, a name the command never spells: `cp
+ * CLAUDE.md acme-app/` writes acme-app/CLAUDE.md, and read by its
+ * destination alone it is a write to the client's folder itself, which is
+ * no name of ours (found by the review of this rule, the day it was
+ * written). So when the destination is the client's folder or a folder
+ * inside it, every source is read for the name it lands under.
+ *
+ * A destination is a folder when it ends in a slash or is a folder on disk;
+ * anything else is the landing path itself, already read by name. A source
+ * that stands for a folder's whole content, a dot or a wildcard, is read off
+ * the disk: when that folder holds a name of ours, the copy would carry it.
+ * With `contents`, every source is such a folder (robocopy, and xcopy from a
+ * folder). A folder copied whole is read by its own name only: what lies
+ * deeper inside it is for the check before a commit.
+ *
+ * Runs only for an external project and a destination in the client's
+ * folder, so an internal project never reaches the disk here.
+ */
+function landingReason(sources, dest, what, base, contents = false) {
+  if (!CODE_FOLDER || !dest) return null;
+  const spelled = String(loopValue(dest) ?? dest);
+  const to = resolveStatic(spelled, base.toLowerCase());
+  if (to.dynamic || !to.full || !inside(to.full, CODE_FOLDER.key)) return null;
+  if (!/[\\/]["']?$/.test(spelled) && !isFolderOnDisk(spelledPath(spelled, base))) return null;
+  for (const source of sources) {
+    const clean = String(source ?? '').replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '');
+    if (!clean) continue;
+    const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\')) + 1;
+    const name = clean.slice(cut).toLowerCase();
+    const isPattern = /[*?[]/.test(name);
+    const whole = contents || name === '.' || isPattern;
+    const folder = isPattern ? clean.slice(0, cut) || '.' : clean;
+    const names = whole ? ourNamesIn(spelledPath(folder, base) ?? '') : [name];
+    for (const one of names) {
+      if (!one || one === '..') continue;
+      const reason = clientFolderReason(`${to.full}/${one}`, what);
+      if (reason) return reason;
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Rule files change only on the owner's word (2026-10-15)
 // ---------------------------------------------------------------------------
@@ -4307,6 +4369,14 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
     if (ps[1]) {
       const reason = checkTarget(ps[1].text, root, `\`${prog}\``, base);
       if (reason) return reason;
+      // What lands there: robocopy copies the files it names, or all of
+      // them, out of its first folder; xcopy copies a file under its own
+      // name, or a folder's content.
+      const from = ps[0].text;
+      const lands = prog === 'robocopy'
+        ? landingReason(ps.length > 2 ? ps.slice(2).map((t) => `${from}/${t.text}`) : [from], ps[1].text, `\`${prog}\``, base, ps.length <= 2)
+        : landingReason([from], ps[1].text, `\`${prog}\``, base, isFolderOnDisk(spelledPath(from, base)));
+      if (lands) return lands;
     }
     for (const t of rest) {
       const m = /^\/(?:UNI)?LOG\+?:(.+)$/i.exec(t.text);
@@ -4409,7 +4479,7 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
       const dirs = prog === 'rsync' ? [] : flagValues(rest, TARGET_DIR_FLAG);
       if (dirs.length > 0) {
         for (const d of dirs) {
-          const reason = checkTarget(d, root, `\`${prog}\``, base);
+          const reason = checkTarget(d, root, `\`${prog}\``, base) ?? landingReason(ps.map((t) => t.text), d, `\`${prog}\``, base);
           if (reason) return reason;
         }
         return null;
@@ -4422,15 +4492,20 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
         }
         return null;
       }
-      return ps.length >= 2 ? checkTarget(ps[ps.length - 1].text, root, `\`${prog}\``, base) : null;
+      if (ps.length < 2) return null;
+      // Into a folder, each source lands under its own name (landingReason).
+      const dest = ps[ps.length - 1].text;
+      return checkTarget(dest, root, `\`${prog}\``, base) ?? landingReason(ps.slice(0, -1).map((t) => t.text), dest, `\`${prog}\``, base);
     }
     // A link is a door out of the folder: check where it POINTS as well.
     if (prog === 'ln') {
-      for (const t of positionals(rest, shell)) {
+      const ps = positionals(rest, shell);
+      for (const t of ps) {
         const reason = checkTarget(t.text, root, '`ln`', base);
         if (reason) return reason;
       }
-      return null;
+      // A link made in a folder is named after what it points at.
+      return ps.length >= 2 ? landingReason(ps.slice(0, -1).map((t) => t.text), ps[ps.length - 1].text, '`ln`', base) : null;
     }
     // sed and perl edit a file in place with -i, in any cluster: `-Ei`, `-ni`,
     // `-i.bak`, perl's `-pi -e`. Only a word starting `-i` used to count
@@ -4596,7 +4671,18 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
     if (resolveStatic(src, base.toLowerCase()).dynamic) return checkTarget(`\u0000${src}`, root, what, base);
     return checkTarget(beside(src), root, what, base);
   }
-  if (sawNamedDest) return firstReason(named);
+  // A copy or a move into a folder lands each source under its own name
+  // (landingReason). Not a rename, which was read above, nor an archive,
+  // whose content cannot be read from here.
+  const lands = (dests, sources) => {
+    if (!PS_WRITE_LAST.has(prog)) return null;
+    for (const d of dests) {
+      const reason = landingReason(sources, d, what, base);
+      if (reason) return reason;
+    }
+    return null;
+  };
+  if (sawNamedDest) return firstReason(named) ?? lands(named, groups.flat().filter((v) => !named.includes(v)));
 
   // Positional fallback.
   if (archive) {
@@ -4613,7 +4699,7 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
     if (PS_MOVE.has(prog)) return checkTarget('.', root, what, base);
     return PS_PIPE_TARGET.has(prog) ? pipeReason(seg, shell, root, what, (item) => item) : null;
   }
-  if (destOnly) return firstReason(groups[groups.length - 1]);
+  if (destOnly) return firstReason(groups[groups.length - 1]) ?? lands(groups[groups.length - 1], groups.slice(0, -1).flat());
   // The first word is the path, checked in full. A later word is usually the
   // content (`Set-Content x.txt $text`), so one built at run time is passed
   // over there; a literal path that points outside is still refused. A link's
