@@ -2963,6 +2963,11 @@ const work: {
    * its first prompt enters.
    */
   isUnstarted: boolean
+  /**
+   * The folder the kit's files are in, as the last pass found it: the
+   * owner's folder in an external project, the repository's top elsewhere.
+   */
+  kitTop: string | null
   /** The row was asked for at least once, so somebody may be looking. */
   isSeen: boolean
   /** Starts the first pass; set when the session starts. */
@@ -3032,6 +3037,7 @@ const work: {
 } = {
   startFolder: '',
   isUnstarted: false,
+  kitTop: null,
   isSeen: false,
   wake: null,
   bandId: 'above-prompt',
@@ -3403,7 +3409,9 @@ async function recheckHeavy($: Dollar, columns: number): Promise<void> {
     await ringBack($, ['more'], columns)
   }
 
-  const top = (await read($, facts))?.repo?.top ?? null
+  // The listing is the kit's own, so it runs where the kit's files are: the
+  // owner's folder in an external project, the repository's top elsewhere.
+  const top = work.kitTop ?? (await read($, facts))?.repo?.top ?? null
 
   if (top === null) {
     return
@@ -3491,12 +3499,123 @@ async function hideBackup($: Dollar): Promise<void> {
   await writeFacts($, now => (now === null ? now : { ...now, backupHidden: days }))
 }
 
+// AN EXTERNAL PROJECT (2026-12-25). ProjectOS sits with a project in one of
+// two ways. Internal: the kit lives inside the project's own repository, so
+// the folder the session opened on, its repository and the kit's files are
+// one place. That is every project with no project-os/Code-folder.json.
+// External: the session's folder is the owner's, holding the kit's files and
+// his records, and the code is a client's repository in a folder inside it,
+// which that file names (the folder guard, THE CLIENT'S FOLDER, has the
+// whole rule; the reading here is the same one). The row then reads two
+// places. The name, the branch, the counts and the push are the client's
+// repository's, since that is the work the owner follows. The shortcuts,
+// the kit's marker and commit, the backup, the heavy list and the local
+// address are his folder's. Left as it was, the row counted his records and
+// showed none of the client's code.
+const CODE_SETTING = 'project-os/Code-folder.json'
+// Never the client's folder: the kit's own folders, and the tools'.
+const NEVER_CODE: readonly string[] = [
+  'project-os',
+  '.claude',
+  '.codex',
+  '.git',
+  '.tmp',
+  'plans',
+  'backups',
+  'features',
+  'node_modules',
+]
+
+// The folder a setting names, as written there, or null when it names
+// nothing a client's folder can be: no folder, one outside the project, or
+// one of the kit's own.
+function clientFolderIn(text: string): string | null {
+  let kept: unknown
+
+  try {
+    kept = JSON.parse(text.replace(/^\uFEFF/, ''))
+  } catch {
+    return null
+  }
+
+  const folder =
+    typeof kept === 'object' && kept !== null ? (kept as { folder?: unknown }).folder : null
+  const named =
+    typeof folder === 'string'
+      ? folder
+          .trim()
+          .replace(/\\/g, '/')
+          .replace(/^(?:\.\/)+/, '')
+          .replace(/\/+$/, '')
+      : ''
+
+  if (named === '' || /^(?:[A-Za-z]:|\/|~)/.test(named)) {
+    return null
+  }
+
+  const parts = named.split('/')
+
+  if (parts.some(part => part === '' || part === '.' || part === '..')) {
+    return null
+  }
+
+  return NEVER_CODE.includes((parts[0] ?? '').toLowerCase()) ? null : named
+}
+
+// The client's repository of an external project whose kit sits in one of
+// `roots`, the first that names one, with the owner's folder above it. Null
+// for an internal project, and for a folder that is no repository of its
+// own: git then answers with the repository above it.
+async function clientOf(
+  $: Dollar,
+  roots: readonly (string | null)[],
+  home: string | undefined,
+): Promise<{ root: string; where: { top: string; gitDir: string } } | null> {
+  const asked: string[] = []
+
+  for (const root of roots) {
+    if (root === null || root === '' || asked.some(one => isSamePath(one, root))) {
+      continue
+    }
+
+    asked.push(root)
+
+    let named: string | null = null
+
+    try {
+      named = clientFolderIn(await $.fs.read(joinPath(root, CODE_SETTING)))
+    } catch {
+      // No setting in this folder: an internal project, as far as it says.
+    }
+
+    if (named === null) {
+      continue
+    }
+
+    const folder = joinPath(root, named)
+    const where = await whereOf($, folder, home)
+
+    if (where !== null && isSamePath(where.top, folder)) {
+      return { root, where }
+    }
+  }
+
+  return null
+}
+
 // The repository the session is in: the branch, its online copy, the
 // shortcuts, and the count of files.
 async function passRepo($: Dollar): Promise<void> {
   const home = await homeOf($)
   const folder = await folderOf($)
-  const where = folder === '' ? null : await whereOf($, folder, home)
+  const own = folder === '' ? null : await whereOf($, folder, home)
+  // In an external project the repository the row follows is the client's,
+  // and the kit's files are in the owner's folder above it.
+  const client = folder === '' ? null : await clientOf($, [folder, own?.top ?? null], home)
+  const where = client?.where ?? own
+  const kitTop = client?.root ?? where?.top ?? null
+
+  work.kitTop = kitTop
   // The start screen's waiting folder is no project: its name is not shown.
   const isWaiting = where === null && isWaitingFolder(folder)
   const project = isWaiting ? null : await projectOf($, where?.top ?? null, folder)
@@ -3526,17 +3645,21 @@ async function passRepo($: Dollar): Promise<void> {
   // label, and the label never waits for the counts.
   await writeFacts($, now => (now === null ? now : { ...now, project }))
 
+  // The kit's files sit at the repository's top, and in an external project
+  // in the owner's folder above the client's repository.
+  const kit = kitTop ?? where.top
+
   startPluginPass($)
-  startHeavyPass($, where.top)
-  startServerPass($, [where.top, folder])
+  startHeavyPass($, kit)
+  startServerPass($, [kit, folder])
 
   const counting = countFiles($, where.top)
   const [part, listed, hasKit, kitCommit, hasResearch] = await Promise.all([
     branchPartOf($, where, home),
-    shortcutsOf($, [where.top, folder]),
+    shortcutsOf($, [kit, folder]),
     // The kit's marker file, in either spelling.
     Promise.all(
-      KIT_MARKERS.map(marker => $.fs.exists(joinPath(where.top, marker)).catch(() => false)),
+      KIT_MARKERS.map(marker => $.fs.exists(joinPath(kit, marker)).catch(() => false)),
     )
       .then(found => found.some(Boolean))
       // The kit repository carries the marker as a template, and is never a
@@ -3544,14 +3667,14 @@ async function passRepo($: Dollar): Promise<void> {
       .then(async found =>
         found &&
         !(
-          (await $.fs.exists(joinPath(where.top, 'hooks/dispatch.mjs')).catch(() => false)) &&
+          (await $.fs.exists(joinPath(kit, 'hooks/dispatch.mjs')).catch(() => false)) &&
           (await $.fs
-            .exists(joinPath(where.top, '.claude-plugin/plugin.json'))
+            .exists(joinPath(kit, '.claude-plugin/plugin.json'))
             .catch(() => false))
         ),
       ),
     // The kit commit the project stands on, when it records one.
-    $.fs.read(joinPath(where.top, KIT_VERSION_FILE)).then(
+    $.fs.read(joinPath(kit, KIT_VERSION_FILE)).then(
       text => {
         const kept: unknown = JSON.parse(text)
         const commit =
@@ -3574,7 +3697,7 @@ async function passRepo($: Dollar): Promise<void> {
     : listed
   const [counted, backup] = await Promise.all([
     countWithin($, counting, FILES_GRACE_MS),
-    backupOf($, where.top, shortcuts),
+    backupOf($, kit, shortcuts),
   ])
 
   // While a count is still under way the row keeps the number it shows.

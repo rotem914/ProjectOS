@@ -74,6 +74,11 @@ type World = {
   folder: string
   /** The git top folder; null outside a repository. */
   top: string | null
+  /**
+   * The git top folder as asked from one folder, by that folder's path, for
+   * a world that holds two repositories. A folder not listed answers `top`.
+   */
+  tops: Record<string, string | null>
   /** The folder git keeps its own files in, as git names it from `folder`. */
   gitDir: string
   /** The branch checked out; null for a detached HEAD. */
@@ -163,6 +168,8 @@ type World = {
   toasts: string[]
   statuses: (string | undefined)[]
   prompts: { text: string; origin: unknown }[]
+  /** The folder each run of node was started in: the heavy listing's. */
+  nodeRuns: string[]
   logs: string[]
   /**
    * The ZIPs and other files in the project's backups folder, each with its
@@ -214,6 +221,7 @@ function worldOf(changes: Partial<World> = {}): World {
     },
     folder: 'D:\\Work\\Site',
     top: 'D:/Work/Site',
+    tops: {},
     gitDir: '.git',
     branch: 'main',
     upstream: 'origin/main',
@@ -267,6 +275,7 @@ function worldOf(changes: Partial<World> = {}): World {
     toasts: [],
     statuses: [],
     prompts: [],
+    nodeRuns: [],
     logs: [],
     backups: null,
     listed: [],
@@ -361,9 +370,12 @@ async function gitOf(
   switch (command) {
     case 'rev-parse':
       if (args.includes('--show-toplevel')) {
-        return world.top === null
+        const named = Object.entries(world.tops).find(([place]) => plain(place) === plain(cwd))
+        const top = named === undefined ? world.top : named[1]
+
+        return top === null
           ? answer(128, '', 'fatal: not a git repository (or any of the parent directories): .git')
-          : answer(0, `${world.top}\n${world.gitDir}\n`)
+          : answer(0, `${top}\n${world.gitDir}\n`)
       }
 
       return answer(0, `${isInPlugin ? world.plugin.head : '1'.repeat(40)}\n`)
@@ -470,9 +482,15 @@ function install(on: On, changes: Partial<World> = {}): Kit {
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: world.stop, usage: null }
   })
-  on('process.run', (_, e) =>
-    e.argv[0] === 'node' ? answer(0, world.heavyOut) : gitOf(world, clock, e.argv, e.init),
-  )
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'node') {
+      world.nodeRuns.push(e.init?.cwd ?? '')
+
+      return answer(0, world.heavyOut)
+    }
+
+    return gitOf(world, clock, e.argv, e.init)
+  })
   on('http.fetch', (_, e) => {
     world.fetched.push(e.url)
 
@@ -904,6 +922,160 @@ describe('the label', () => {
     expect(await wordsOn(ui)).toBe('site-web | All committed')
     expect(await buttonsOn(ui)).toEqual(['Approve', '\u22ee'])
     await ui.unmount()
+  })
+})
+
+// The owner's folder holds the kit's files and his records, and the client's
+// repository sits in a folder inside it, named by project-os/Code-folder.json.
+// The row follows the client's repository, and reads the kit's files where
+// they are.
+describe('an external project', () => {
+  const OWNER = 'D:/Work/Acme'
+  const CLIENT = 'D:/Work/Acme/acme-app'
+  const SETTING = `${OWNER}/project-os/Code-folder.json`
+
+  // Git answers from the owner's folder with his own repository, and from
+  // the client's folder with the client's.
+  const external = (on: On, changes: Partial<World> = {}): Kit =>
+    install(on, {
+      folder: 'D:\\Work\\Acme',
+      top: OWNER,
+      tops: { [CLIENT]: CLIENT },
+      files: {
+        [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS,
+        [SETTING]: JSON.stringify({ folder: 'acme-app' }),
+      },
+      present: [`${OWNER}/project-os/Hooks-settings.json`],
+      ...changes,
+    })
+
+  const places = (kit: Kit, command: string): string[] => [
+    ...new Set(gitRuns(kit.world, command).map(call => plain(call.cwd))),
+  ]
+
+  onEachSurface('the counts and the push are the client\'s repository\'s', async ($, on, surface) => {
+    const kit = external(on, { changed: 3, ahead: 2 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 3', 'Push \u00b7 2', '\u22ee'])
+    // Every file was counted, and every branch read, in the client's folder.
+    expect(places(kit, 'status')).toEqual([plain(CLIENT)])
+    expect(places(kit, 'symbolic-ref')).toEqual([plain(CLIENT)])
+    expect(places(kit, 'for-each-ref')).toEqual([plain(CLIENT)])
+    await ui.unmount()
+  })
+
+  onEachSurface('the shortcuts and the kit\'s marker are the owner\'s folder\'s', async ($, on, surface) => {
+    const kit = external(on, { changed: 1 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    // The client's repository carries no CLAUDE.md and no marker: both were
+    // read in the folder above it. Compact and the kit's update stand for the
+    // marker, the three before them for the rules file.
+    await ui.press({ key: 'more' })
+    expect(await buttonsOn(ui)).toEqual([
+      'Go backup',
+      'Go audit',
+      'Go code review',
+      'Compact',
+      'Update Kit \u00b7 1',
+      'X',
+    ])
+    await ui.unmount()
+  })
+
+  test('the heavy list is run in the owner\'s folder, where the kit\'s script is', async ($, on) => {
+    const kit = external(on, {
+      files: {
+        [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS,
+        [SETTING]: JSON.stringify({ folder: 'acme-app' }),
+        [`${OWNER}/project-os/Find-heavy-files.mjs`]: '',
+      },
+    })
+
+    await start($, kit)
+    expect(kit.world.nodeRuns.map(plain)).toEqual([plain(OWNER)])
+  })
+
+  onEachSurface('a session opened deeper in the owner\'s folder finds the client\'s repository too', async ($, on, surface) => {
+    const kit = external(on, { folder: 'D:\\Work\\Acme\\plans', changed: 2 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await buttonsOn(ui)).toContain('Go commit \u00b7 2')
+    expect(places(kit, 'status')).toEqual([plain(CLIENT)])
+    await ui.unmount()
+  })
+
+  onEachSurface('a folder that is no repository of its own leaves the row on the owner\'s', async ($, on, surface) => {
+    // Asked from that folder, git answers with the repository above it.
+    const kit = external(on, { tops: {}, changed: 4 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await buttonsOn(ui)).toContain('Go commit \u00b7 4')
+    expect(places(kit, 'status')).toEqual([plain(OWNER)])
+    await ui.unmount()
+  })
+
+  // A setting that names nothing a client's folder can be: the row stays on
+  // the owner's repository, as in an internal project.
+  for (const [what, setting] of [
+    ['text that is not JSON', '{ folder: acme-app'],
+    ['no folder', JSON.stringify({})],
+    ['an empty name', JSON.stringify({ folder: '' })],
+    ['a name that is not text', JSON.stringify({ folder: 7 })],
+    ['a folder above the project', JSON.stringify({ folder: '../elsewhere' })],
+    ['a path on a drive', JSON.stringify({ folder: 'D:/Work/Other' })],
+    ['a path from the disk\'s root', JSON.stringify({ folder: '/srv/acme-app' })],
+    ['the kit\'s own folder', JSON.stringify({ folder: 'project-os' })],
+    ['the folder of feature docs', JSON.stringify({ folder: 'features' })],
+  ] as const) {
+    test(`a setting that names ${what} leaves the row on the owner's repository`, async ($, on) => {
+      const kit = external(on, {
+        files: { [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS, [SETTING]: setting },
+        // Whatever folder it names, git would answer for it as a repository.
+        tops: { [CLIENT]: CLIENT, [`${OWNER}/project-os`]: `${OWNER}/project-os`, [`${OWNER}/features`]: `${OWNER}/features` },
+        changed: 1,
+      })
+
+      await start($, kit)
+      expect(places(kit, 'status')).toEqual([plain(OWNER)])
+    })
+  }
+
+  for (const [what, setting] of [
+    ['a byte order mark', `\uFEFF${JSON.stringify({ folder: 'acme-app' })}`],
+    ['a leading dot and a closing slash', JSON.stringify({ folder: './acme-app/' })],
+    ['spaces around the name', JSON.stringify({ folder: ' acme-app ' })],
+    ['a backslash', JSON.stringify({ folder: '.\\acme-app' })],
+  ] as const) {
+    test(`the setting is read when saved with ${what}`, async ($, on) => {
+      const kit = external(on, {
+        files: { [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS, [SETTING]: setting },
+        changed: 1,
+      })
+
+      await start($, kit)
+      expect(places(kit, 'status')).toEqual([plain(CLIENT)])
+    })
+  }
+
+  test('with no setting the row reads one place, as it always did', async ($, on) => {
+    const kit = install(on, { changed: 1 })
+
+    await start($, kit)
+    expect(places(kit, 'status')).toEqual([plain('D:/Work/Site')])
   })
 })
 
