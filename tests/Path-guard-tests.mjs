@@ -1856,6 +1856,161 @@ console.log('path-guard: rule files change only on the owner\'s word');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// The client's folder in an external project (2026-12-25). The owner's
+// project folder holds a client's repository in a folder of its own, named
+// by project-os/Code-folder.json, and nothing of ProjectOS's or Claude's own
+// may be written into it. These cases need a real project on disk, since the
+// guard reads the setting and asks git what the client's repository tracks.
+console.log('path-guard: the client\'s folder in an external project');
+{
+  const gitOk = (() => {
+    try { return spawnSync('git', ['--version'], { encoding: 'utf8' }).status === 0; } catch { return false; }
+  })();
+  if (!gitOk) {
+    console.log('  the client\'s folder: skipped, git is not on this machine');
+  } else {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'projectos-client-')));
+    const fwd = (p) => p.split('\\').join('/');
+    const git = (cwd, ...args) => {
+      const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+    };
+    const line = (type, content) => JSON.stringify({ type, message: { role: type, content } });
+    const transcript = (name, text) => {
+      const p = path.join(base, name);
+      fs.writeFileSync(p, line('user', [{ type: 'text', text }]) + '\n');
+      return p;
+    };
+    const without = transcript('without.jsonl', 'fix the header');
+    const withWord = transcript('with.jsonl', 'Update rule');
+    // One project per call: the owner's folder, with the client's repository
+    // in `folder` holding `tracked`, and `setting` as its Code-folder.json
+    // (null for none: an internal project).
+    let seq = 0;
+    const project = ({ folder = 'acme-app', tracked = { 'src/app.js': 'export const a = 1\n' }, setting = { folder: 'acme-app' }, claude = '# Northwind\n\nOwner: Alex\n', repo = true } = {}) => {
+      const proj = path.join(base, `proj-${seq++}`);
+      fs.mkdirSync(path.join(proj, 'project-os'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'project-os', 'Hooks-settings.json'), '{}');
+      fs.writeFileSync(path.join(proj, 'CLAUDE.md'), claude);
+      if (setting !== null) {
+        fs.writeFileSync(path.join(proj, 'project-os', 'Code-folder.json'), typeof setting === 'string' ? setting : JSON.stringify(setting));
+      }
+      const code = path.join(proj, folder);
+      for (const [rel, text] of Object.entries(tracked)) {
+        fs.mkdirSync(path.dirname(path.join(code, rel)), { recursive: true });
+        fs.writeFileSync(path.join(code, rel), text);
+      }
+      if (repo) {
+        git(code, 'init', '-q');
+        git(code, 'config', 'user.email', 'test@example.com');
+        git(code, 'config', 'user.name', 'Test');
+        git(code, 'add', '-A');
+        git(code, 'commit', '-q', '-m', 'first');
+      }
+      return fwd(proj);
+    };
+    const at = (root, payload, transcript_path = without) => ({ ...payload, cwd: root, transcript_path });
+
+    const root = project({ tracked: { 'src/app.js': 'export const a = 1\n', 'docs/validation_rules.md': '# Rules\n' } });
+    t('the client\'s code is written as before', at(root, write(`${root}/acme-app/src/new.js`)), false);
+    t('and edited as before', at(root, { tool_name: 'Edit', tool_input: { file_path: `${root}/acme-app/src/app.js` } }), false);
+    t('a record in the owner\'s folder is written as before', at(root, write(`${root}/project-os/History.md`)), false);
+    t('CLAUDE.md into the client\'s folder is refused', at(root, write(`${root}/acme-app/CLAUDE.md`)), true);
+    tWhy('and the reason names the client\'s folder', at(root, write(`${root}/acme-app/CLAUDE.md`)), 'the client\'s folder');
+    tWhy('and the name at fault', at(root, write(`${root}/acme-app/CLAUDE.md`)), '"claude.md"');
+    t('by a relative path', at(root, write('acme-app/CLAUDE.md')), true);
+    t('with backslashes', at(root, write(`${root.split('/').join('\\')}\\acme-app\\CLAUDE.md`)), true);
+    t('in other letters\' case', at(root, write(`${root}/ACME-APP/Claude.MD`)), true);
+    t('deeper in the client\'s tree', at(root, write(`${root}/acme-app/packages/web/CLAUDE.md`)), true);
+    t('CLAUDE.local.md', at(root, write(`${root}/acme-app/CLAUDE.local.md`)), true);
+    t('the kit\'s copy of the rules', at(root, write(`${root}/acme-app/CLAUDE-kit.md`)), true);
+    t('.mcp.json', at(root, write(`${root}/acme-app/.mcp.json`)), true);
+    t('a file in a .claude folder', at(root, write(`${root}/acme-app/.claude/launch.json`)), true);
+    t('a .claude folder deeper in the tree', at(root, write(`${root}/acme-app/packages/web/.claude/settings.json`)), true);
+    t('a record in a project-os folder', at(root, write(`${root}/acme-app/project-os/History.md`)), true);
+    tWhy('and the reason names the folder', at(root, write(`${root}/acme-app/project-os/History.md`)), '"project-os"');
+    t('a redirection into the client\'s folder', at(root, bash('echo x > acme-app/CLAUDE.md')), true);
+    t('a copy into it', at(root, bash('cp CLAUDE.md acme-app/CLAUDE.md')), true);
+    t('a folder made in it', at(root, bash('mkdir acme-app/.claude')), true);
+    t('a folder moved into it', at(root, bash('mv project-os acme-app/project-os')), true);
+    t('a PowerShell write', at(root, ps('Set-Content acme-app\\CLAUDE.md -Value x')), true);
+    t('an inline script that writes it', at(root, bash(`python -c "open('acme-app/CLAUDE.md','w').write('x')"`)), true);
+    t('after a cd into the client\'s folder', at(root, bash('cd acme-app && echo x > CLAUDE.md')), true);
+    t('a file whose name only holds the word is the client\'s', at(root, write(`${root}/acme-app/docs/claude.md.txt`)), false);
+    t('a folder whose name only holds the word is the client\'s', at(root, write(`${root}/acme-app/src/project-os-notes/a.js`)), false);
+    t('a commit in the client\'s repository is no write of ours', at(root, bash('git -C acme-app commit -m "Fix the header"')), false);
+    t('nor is staging there', at(root, bash('git -C acme-app add -A')), false);
+    t('git\'s own records of the client\'s repository are not its tree', at(root, write(`${root}/acme-app/.git/info/exclude`)), false);
+    // The lock on rule files stops at the client's folder's edge.
+    t('a client\'s document ending in _rules.md is theirs, not a rule', at(root, write(`${root}/acme-app/docs/validation_rules.md`)), false);
+    t('the same name in the owner\'s folder is still a rule file', at(root, write(`${root}/mcp/Figma/Figma_MCP_Rules.md`)), true);
+    t('CLAUDE.md in the owner\'s folder is still a rule file', at(root, write(`${root}/CLAUDE.md`)), true);
+    t('and still opens on the owner\'s word', at(root, write(`${root}/CLAUDE.md`), withWord), false);
+    t('the word does not open the client\'s folder', at(root, write(`${root}/acme-app/CLAUDE.md`), withWord), true);
+    // The setting is a rule file once the install has written it.
+    t('the setting is locked', at(root, write(`${root}/project-os/Code-folder.json`)), true);
+    tWhy('as a rule file', at(root, write(`${root}/project-os/Code-folder.json`)), 'a rule file');
+    t('and opens on the owner\'s word', at(root, write(`${root}/project-os/Code-folder.json`), withWord), false);
+    {
+      const fresh = project({ setting: null, claude: '# {{PROJECT_NAME}}\n\nOwner: {{OWNER_NAME}}\n' });
+      t('during the install the setting is written without the word', at(fresh, write(`${fresh}/project-os/Code-folder.json`)), false);
+      t('by a relative path too', at(fresh, write('project-os/Code-folder.json')), false);
+      t('and by a redirection', at(fresh, bash('echo x > project-os/Code-folder.json')), false);
+    }
+    // What the client's own repository tracks is theirs.
+    {
+      const theirs = project({ tracked: { 'src/app.js': 'x\n', 'CLAUDE.md': '# Their rules\n', '.claude/commands/go.md': 'go\n' } });
+      t('a CLAUDE.md the client\'s repository tracks is theirs to edit', at(theirs, write(`${theirs}/acme-app/CLAUDE.md`)), false);
+      t('in other letters\' case too', at(theirs, write(`${theirs}/acme-app/claude.md`)), false);
+      t('a new file in the .claude folder they track is theirs', at(theirs, write(`${theirs}/acme-app/.claude/commands/new.md`)), false);
+      t('a CLAUDE.md they do not track, deeper, is still refused', at(theirs, write(`${theirs}/acme-app/packages/web/CLAUDE.md`)), true);
+      t('a project-os folder they do not track is still refused', at(theirs, write(`${theirs}/acme-app/project-os/Map.md`)), true);
+      t('an .mcp.json they do not track is still refused', at(theirs, write(`${theirs}/acme-app/.mcp.json`)), true);
+    }
+    // No setting, or one that names nothing: an internal project, read as before.
+    {
+      const internal = project({ setting: null });
+      t('with no setting, a CLAUDE.md in a subfolder passes as it always did', at(internal, write(`${internal}/acme-app/CLAUDE.md`)), false);
+      t('and a .claude file there', at(internal, write(`${internal}/acme-app/.claude/launch.json`)), false);
+      const named = (setting, extra = {}) => project({ setting, ...extra });
+      for (const [what, setting] of [
+        ['a folder above the project', { folder: '../elsewhere' }],
+        ['an absolute path', { folder: 'C:/code/acme-app' }],
+        ['a POSIX absolute path', { folder: '/srv/acme-app' }],
+        ['a home path', { folder: '~/acme-app' }],
+        ['a folder that is not there', { folder: 'missing' }],
+        ['an empty name', { folder: '' }],
+        ['no name at all', {}],
+        ['a name that is not text', { folder: 7 }],
+        ['a file that is not JSON', '{ folder: acme-app'],
+      ]) {
+        const p = named(setting);
+        t(`a setting that names ${what} names nothing`, at(p, write(`${p}/acme-app/CLAUDE.md`)), false);
+      }
+      const plain = named({ folder: 'acme-app' }, { repo: false });
+      t('a folder that is no repository of its own is not the client\'s', at(plain, write(`${plain}/acme-app/CLAUDE.md`)), false);
+      // The kit's own folders can never be named, so the setting unlocks nothing.
+      const kitFolder = named({ folder: 'project-os' });
+      fs.mkdirSync(path.join(kitFolder, 'project-os', '.git'), { recursive: true });
+      t('the kit\'s own folder cannot be named the client\'s', at(kitFolder, write(`${kitFolder}/project-os/QA.md`)), true);
+      const featureFolder = named({ folder: 'features' });
+      fs.mkdirSync(path.join(featureFolder, 'features', '.git'), { recursive: true });
+      t('nor the folder of feature docs', at(featureFolder, write(`${featureFolder}/features/billing/Claude.md`)), true);
+      const withBom = named('\uFEFF' + JSON.stringify({ folder: 'acme-app' }));
+      t('a setting saved with a byte order mark is read', at(withBom, write(`${withBom}/acme-app/CLAUDE.md`)), true);
+      const nested = named({ folder: 'clients/acme-app' }, { folder: 'clients/acme-app' });
+      t('a client\'s folder one level down is found', at(nested, write(`${nested}/clients/acme-app/CLAUDE.md`)), true);
+      t('and its code is written as before', at(nested, write(`${nested}/clients/acme-app/src/new.js`)), false);
+    }
+    // Run as a real process, and from a session opened on the client's folder.
+    hook('run as a process, a file of ours into the client\'s folder exits 2 and says where it goes', JSON.stringify(at(root, write(`${root}/acme-app/CLAUDE.md`))), 2, 'live in the project folder above it');
+    hook('run as a process, the client\'s code exits 0', JSON.stringify(at(root, write(`${root}/acme-app/src/new.js`))), 0);
+    hookIn('a session opened on the client\'s folder is held to the same rule', `${root}/acme-app`, { ...write(`${root}/acme-app/CLAUDE.md`), cwd: `${root}/acme-app` }, 2);
+    hookIn('and writes the client\'s code as before', `${root}/acme-app`, { ...write(`${root}/acme-app/src/new.js`), cwd: `${root}/acme-app` }, 0);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
 // The root really does come from the session, not from where this file happens
 // to live: the property that lets one copy of the guard serve every project.
 checks += 1;

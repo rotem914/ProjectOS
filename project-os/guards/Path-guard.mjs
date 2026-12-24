@@ -44,6 +44,11 @@
 // pipeline, and the files `find` hands to `-exec`; git changing a repository
 // in another folder; and sed's `-e` value as its script, never a file.
 //
+// The client's folder (2026-12-25). In an external project the code is a
+// client's repository in a folder inside the owner's project folder, named by
+// project-os/Code-folder.json. There the assistant writes code and nothing of
+// ProjectOS's or Claude's own: see THE CLIENT'S FOLDER below.
+//
 // What it does NOT cover, stated plainly: it recognises the common ways a
 // command writes a file, and a command it does not recognise runs unchecked, so
 // it is a safety net, not a wall. The assistant's own storage (session
@@ -52,6 +57,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ALLOW = 0;
@@ -1111,6 +1117,123 @@ function isExtraRoot(full, rootKey) {
 }
 
 // ---------------------------------------------------------------------------
+// THE CLIENT'S FOLDER, in an external project (2026-12-25)
+// ---------------------------------------------------------------------------
+//
+// ProjectOS sits with a project in one of two ways. Internal: the kit lives
+// inside the project's own repository, the only way until this date and
+// still the way of every project that has no Code-folder.json. External: the
+// project folder is the owner's, and the code is a client's repository in a
+// folder inside it, named by project-os/Code-folder.json:
+//
+//   { "folder": "acme-app" }
+//
+// The client's developers must never find a file of ProjectOS or of Claude
+// in their repository (owner, 2026-12-25: "external, with no effect at all").
+// Git cannot carry a file from the outer folder into the client's
+// repository: a git command run there sees that repository alone. Only a
+// write can put one there, and this refuses that write. In the client's
+// folder the assistant writes the client's code and nothing of ours: no
+// CLAUDE.md, no project-os or .claude folder, no .mcp.json. A delete and a
+// move count, as every write does here; a stray file of ours found there is
+// the owner's to remove.
+//
+// A file or a folder of one of those names that the client's own repository
+// already tracks is theirs (their developers may use Claude Code too), and
+// stays editable. Git is asked, and when it cannot answer the write is
+// refused: this is the one place where the unproven write is the one that
+// hurts, and the owner can always make it by hand.
+//
+// The kit's rule files do not exist in the client's folder either. A
+// client's document whose name ends in _rules.md is theirs, not a rule of
+// ours, so the lock on rule files stops at that folder's edge.
+//
+// The setting cannot widen anything. It names a folder INSIDE the project,
+// never one of the kit's own or the tools' folders, and only a folder that
+// is a repository of its own. A setting that names anything else names
+// nothing: the project is then internal, every check reads exactly as it did
+// before this date, and the plugin says so when the session starts
+// (hooks/dispatch.mjs). The file itself is a rule file: once the install has
+// written it, it changes only on the owner's word.
+const CODE_SETTING = 'Code-folder.json';
+// Never the client's folder: the kit's own folders, and the tools'.
+const NEVER_CODE = new Set(['project-os', '.claude', '.codex', '.git', '.tmp', 'plans', 'backups', 'features', 'node_modules']);
+// Ours, never theirs to receive: a folder of this name at any depth, a file
+// of this name at any depth. Lower-case, as every resolved path here is.
+const OUR_FOLDERS = new Set(['.claude', 'project-os']);
+const OUR_FILES = new Set(['claude.md', 'claude.local.md', 'claude-kit.md', '.mcp.json']);
+const CLIENT_GIT_MS = 5000;
+
+// The client's folder of the project this run judges, or null: set once per
+// verdict, from the root as the session spelled it.
+let CODE_FOLDER = null;
+
+/**
+ * The client's folder of an external project rooted at `root`, as
+ * { full, key } (the path on disk, and the same resolved and lower-cased),
+ * or null for an internal project and for a setting that names nothing.
+ * Never throws.
+ */
+function codeFolderOf(root) {
+  let kept;
+  try {
+    kept = JSON.parse(fs.readFileSync(path.join(String(root), 'project-os', CODE_SETTING), 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+  const named = kept && typeof kept.folder === 'string' ? norm(kept.folder.trim()).replace(/^(?:\.\/)+/, '') : '';
+  if (!named || /^(?:[A-Za-z]:|\/|~)/.test(named)) return null;
+  const parts = named.split('/');
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return null;
+  if (NEVER_CODE.has(parts[0].toLowerCase())) return null;
+  const full = path.join(String(root), ...parts);
+  try {
+    if (!fs.statSync(full).isDirectory() || !fs.existsSync(path.join(full, '.git'))) return null;
+  } catch {
+    return null;
+  }
+  return { full, key: norm(full).toLowerCase() };
+}
+
+/**
+ * Whether the client's repository tracks `rel`, a file or a folder inside
+ * it, whatever its letters' case. False when git cannot say.
+ */
+function clientTracks(rel) {
+  try {
+    const asked = spawnSync('git', ['-c', 'core.quotePath=false', 'ls-files', '--', `:(icase,literal)${rel}`], {
+      cwd: CODE_FOLDER.full,
+      encoding: 'utf8',
+      timeout: CLIENT_GIT_MS,
+      windowsHide: true,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    });
+    return asked.status === 0 && typeof asked.stdout === 'string' && asked.stdout.trim() !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why a write to `full` (resolved, lower-cased) is refused as a file of ours
+ * landing in the client's folder, or null: not an external project, not in
+ * that folder, not one of our names, or a name the client's own repository
+ * tracks.
+ */
+function clientFolderReason(full, what) {
+  if (!CODE_FOLDER || full === CODE_FOLDER.key || !inside(full, CODE_FOLDER.key)) return null;
+  const rel = full.slice(CODE_FOLDER.key.length + 1);
+  const parts = rel.split('/');
+  // Git's own records of the client's repository are not a file in its tree.
+  if (parts[0] === '.git') return null;
+  const at = parts.findIndex((part) => OUR_FOLDERS.has(part));
+  const ours = at >= 0 ? parts.slice(0, at + 1).join('/') : OUR_FILES.has(parts[parts.length - 1]) ? rel : null;
+  if (ours === null || clientTracks(ours)) return null;
+  const folder = path.basename(CODE_FOLDER.full);
+  return `the client's folder: ${what || 'this command'} writes "${rel}" into "${folder}", the client's repository, and "${ours}" is a name of ProjectOS's or Claude's own that their repository does not carry`;
+}
+
+// ---------------------------------------------------------------------------
 // Rule files change only on the owner's word (2026-10-15)
 // ---------------------------------------------------------------------------
 //
@@ -1138,9 +1261,13 @@ const OWNER_WORD = /\b(?:update|go) rule\b/i;
 function isRuleFile(full, rootKey) {
   const f = String(full).toLowerCase();
   if (!inside(f, rootKey) || f === rootKey) return false;
+  // The client's folder holds the client's files: none is a rule of ours.
+  if (CODE_FOLDER && inside(f, CODE_FOLDER.key)) return false;
   const rel = f.slice(rootKey.length + 1);
   const name = rel.slice(rel.lastIndexOf('/') + 1);
   if (rel === 'claude.md') return true;
+  // Where the client's folder is, and so where nothing of ours may land.
+  if (rel === 'project-os/code-folder.json') return true;
   if (rel.startsWith('project-os/guards/')) return true;
   if (rel.startsWith('project-os/') && rel.indexOf('/', 'project-os/'.length) < 0) {
     return name.endsWith('.md') && !RULE_RECORDS.test(name);
@@ -1221,11 +1348,29 @@ function stillBeingSetUp(spelled, full) {
 }
 
 /**
+ * The setting that names the client's folder is written by the install, which
+ * runs on the owner's "install", not on Update rule. An install is under way
+ * while the project's CLAUDE.md, or the kit's copy beside it, still holds a
+ * setup placeholder; once the last one is filled the setting is locked like
+ * any rule. The project folder is read off the path as spelled, two folders
+ * up, then as resolved.
+ */
+function settingDuringInstall(full, rootKey, spelled) {
+  if (String(full).toLowerCase() !== `${rootKey}/project-os/code-folder.json`) return false;
+  const roots = [spelled ? path.dirname(path.dirname(spelled)) : null, rootKey].filter(Boolean);
+  return roots.some((dir) => ['CLAUDE.md', 'CLAUDE-kit.md'].some((name) => {
+    const file = path.join(dir, name);
+    return stillBeingSetUp(file, file.toLowerCase());
+  }));
+}
+
+/**
  * Why a write to a rule file is refused now, or null. `spelled` is the path
  * as the command wrote it, resolved, for reading the file on a POSIX disk.
  */
 function ruleFileReason(full, rootKey, what, spelled = null) {
   if (stillBeingSetUp(spelled, full)) return null;
+  if (settingDuringInstall(full, rootKey, spelled)) return null;
   if (ownerSaidUpdateRule() !== false) return null;
   const rel = String(full).toLowerCase().slice(rootKey.length + 1);
   return `a rule file: ${what} writes to "${rel}", and the owner's last message does not say Update rule`;
@@ -1411,6 +1556,8 @@ function checkTarget(target, root, what, base = root) {
     return `${what} writes to "${target.replace(/\u0000/g, '')}", a path built at runtime, so it cannot be proven to be inside the project folder. Use a literal path under the project, or the Write tool`;
   }
   if (inside(r.full, rootKey)) {
+    const ours = clientFolderReason(r.full, what);
+    if (ours) return ours;
     if (!isRuleFile(r.full, rootKey)) return null;
     return ruleFileReason(r.full, rootKey, what, spelledPath(loopValue(target) ?? target, base));
   }
@@ -5094,6 +5241,7 @@ export function verdict(payload) {
   CURRENT_PAYLOAD = payload;
   OWNER_WORD_SAID = undefined;
   const root = projectRoot(payload);
+  CODE_FOLDER = codeFolderOf(root);
 
   if (FILE_TOOLS.has(payload.tool_name)) {
     const file = payload.tool_input && (payload.tool_input.file_path ?? payload.tool_input.notebook_path);
@@ -5121,6 +5269,15 @@ function main() {
       `path-guard: blocked - ${reason}. A rule changes only on the owner's word: propose the change in the ` +
         'reply, as before and after, and ask them to say Update rule (CLAUDE.md, the iron rule and the Update rule ' +
         'shortcut). The living records, History, Decisions, Backlog, Map and Mistakes, are not rule files.\n'
+    );
+    return BLOCK;
+  }
+  if (reason && reason.startsWith("the client's folder:")) {
+    process.stderr.write(
+      `path-guard: blocked - ${reason}. In an external project the client's repository holds the client's ` +
+        "code and nothing of ours: ProjectOS's and Claude's own files live in the project folder above it " +
+        '(CLAUDE.md, the external project rule). Write it there. A stray file of ours found in the ' +
+        "client's folder is the owner's to remove.\n"
     );
     return BLOCK;
   }
