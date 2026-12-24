@@ -335,4 +335,159 @@ test('outside a ProjectOS project, and in the kit itself, nothing is approved or
   assert.equal(plugin('stop', KIT.replace(/[\\/]$/, '')).code, 0);
 });
 
+// ---------------------------------------------------------------------------
+// An external project: the code is in the client's folder (2026-12-25)
+// ---------------------------------------------------------------------------
+
+/** Fails only when it is run in the client's folder, which holds this file. */
+const ONLY_THERE = 'node -e "process.exit(require(\'fs\').existsSync(\'only-here.txt\') ? 1 : 0)"';
+
+/**
+ * The owner's folder, carrying the kit and his records, with a client's
+ * repository in a folder inside it that his own repository ignores.
+ */
+function external({ command = '' } = {}) {
+  const root = path.join(dir, `external-${seq++}`);
+  const code = path.join(root, 'acme-app');
+
+  fs.mkdirSync(path.join(root, 'project-os'), { recursive: true });
+  fs.mkdirSync(path.join(code, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(code, 'features', 'billing'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'project-os', 'Hooks-settings.json'), '{ "hooks": {} }\n');
+  fs.writeFileSync(path.join(root, 'project-os', 'History.md'), '# History\n');
+  fs.writeFileSync(path.join(root, 'project-os', 'Check-command.json'), JSON.stringify({ command }));
+  fs.writeFileSync(path.join(root, 'project-os', 'Code-folder.json'), JSON.stringify({ folder: 'acme-app' }));
+  fs.writeFileSync(path.join(root, '.gitignore'), '/acme-app/\n');
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 1\n');
+  fs.writeFileSync(path.join(code, 'features', 'billing', 'api.ts'), 'export const b = 1\n');
+  fs.writeFileSync(path.join(code, 'README.md'), 'the client\'s notes\n');
+  fs.writeFileSync(path.join(code, 'only-here.txt'), 'the client\'s folder\n');
+
+  for (const where of [code, root]) {
+    git(where, 'init', '-q');
+    git(where, 'config', 'user.email', 'test@example.com');
+    git(where, 'config', 'user.name', 'Test');
+    git(where, 'add', '.');
+    git(where, 'commit', '-q', '-m', 'first');
+  }
+
+  return { root, code };
+}
+
+/** The guard alone, handed the client's folder the way the plugin hands it. */
+function guardIn(root, code, command) {
+  const ran = spawnSync('node', [GUARD], {
+    encoding: 'utf8',
+    input: payloadFor(root, 'Done.'),
+    env: {
+      ...process.env,
+      CLAUDE_PROJECT_DIR: root,
+      CHECK_ON_STOP_COMMAND: command,
+      CHECK_ON_STOP_STATE: path.join(dir, `state-${path.basename(root)}.json`),
+      CHECK_ON_STOP_CODE: code,
+    },
+  });
+
+  return { code: ran.status, err: ran.stderr };
+}
+
+test('in the client\'s folder every changed file but markdown is code', () => {
+  assert.equal(isCode('features/billing/api.ts'), false);
+  assert.equal(isCode('features/billing/api.ts', true), true);
+  assert.equal(isCode('plans/pricing.ts', true), true);
+  assert.equal(isCode('src/app.ts', true), true);
+  assert.equal(isCode('README.md', true), false);
+  assert.equal(isCode('docs/Guide.MD', true), false);
+});
+
+test('asked in the owner\'s folder alone, a change to the client\'s code runs no check', () => {
+  const { root, code } = external();
+
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+  // The owner's repository ignores the client's folder, so git shows nothing.
+  assert.equal(guard(root, FAIL).code, 0);
+});
+
+test('handed the client\'s folder, the same change is checked there and sent back', () => {
+  const { root, code } = external();
+
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+
+  const ran = guardIn(root, code, FAIL);
+
+  assert.equal(ran.code, 2);
+  assert.match(ran.err, /CHECK FAILED/);
+  assert.match(ran.err, /Cannot find name/);
+});
+
+test('the check is run in the client\'s folder, not in the owner\'s', () => {
+  const { root, code } = external();
+
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+  assert.equal(guardIn(root, code, ONLY_THERE).code, 2);
+});
+
+test('a client\'s folder named like one of the kit\'s record folders is still code', () => {
+  const { root, code } = external();
+
+  fs.writeFileSync(path.join(code, 'features', 'billing', 'api.ts'), 'export const b = 2\n');
+  assert.equal(guardIn(root, code, FAIL).code, 2);
+});
+
+test('a turn that changed only the owner\'s records, or the client\'s notes, runs no check', () => {
+  const { root, code } = external();
+
+  fs.appendFileSync(path.join(root, 'project-os', 'History.md'), '| a row |\n');
+  assert.equal(guardIn(root, code, FAIL).code, 0);
+  fs.appendFileSync(path.join(code, 'README.md'), 'one more line\n');
+  assert.equal(guardIn(root, code, FAIL).code, 0);
+});
+
+test('a passing state in the client\'s folder is not checked twice', () => {
+  const { root, code } = external();
+  const counter = path.join(dir, `runs-${seq++}.txt`).replace(/\\/g, '/');
+  const counts = `node -e "require('fs').appendFileSync('${counter}', 'x')"`;
+
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+  assert.equal(guardIn(root, code, counts).code, 0);
+  assert.equal(guardIn(root, code, counts).code, 0);
+  assert.equal(fs.readFileSync(counter, 'utf8'), 'x');
+});
+
+test('approve names the client\'s folder, and the plugin then runs the check there', () => {
+  const { root, code } = external({ command: ONLY_THERE });
+  const said = plugin('approve', root);
+
+  assert.equal(said.code, 0);
+  assert.match(said.out, /Approved on this computer/);
+  assert.equal(said.out.includes(`${code.replace(/\\/g, '/')}, the plugin runs`), true);
+  assert.match(said.out, / there\.\s*$/);
+
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+
+  const ran = plugin('stop', root);
+
+  assert.equal(ran.code, 2);
+  assert.match(ran.err, /CHECK FAILED/);
+});
+
+test('a session opened on the client\'s folder itself is checked the same way', () => {
+  const { root, code } = external({ command: ONLY_THERE });
+
+  plugin('approve', root);
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 3\n');
+  assert.equal(plugin('stop', code).code, 2);
+});
+
+test('a setting that names nothing leaves the project internal, checked where it always was', () => {
+  const { root, code } = external({ command: FAIL });
+
+  fs.writeFileSync(path.join(root, 'project-os', 'Code-folder.json'), JSON.stringify({ folder: 'missing' }));
+  plugin('approve', root);
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+  // Read as internal: git is asked in the owner's folder, which ignores the
+  // client's, so nothing is found to check.
+  assert.equal(plugin('stop', root).code, 0);
+});
+
 console.log(`Check-on-stop-tests.mjs: all ${cases} cases passed`);

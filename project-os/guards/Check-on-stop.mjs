@@ -20,6 +20,7 @@
 //   CLAUDE_PROJECT_DIR      the project
 //   CHECK_ON_STOP_COMMAND   the command to run, from project-os/Check-command.json
 //   CHECK_ON_STOP_STATE     a file outside the project, for what was checked
+//   CHECK_ON_STOP_CODE      in an external project only: the client's folder
 //
 // The command comes from the project, so the plugin runs it only for a
 // project approved on this computer (see dispatch.mjs, APPROVED PROJECTS).
@@ -40,6 +41,15 @@
 // reply that ends on the line `Fast mode on` skips the check. The debt is
 // paid at `Go commit`, which runs the full checks anyway.
 //
+// AN EXTERNAL PROJECT (2026-12-25). There the project folder is the owner's
+// and the code is a client's repository in a folder inside it (the folder
+// guard, THE CLIENT'S FOLDER). Asked in the project folder, git shows the
+// owner's records and none of the client's code, so the check never ran. The
+// plugin names the client's folder, and both git and the check are then run
+// there. In that folder every changed file but markdown is code: the record
+// folders above are the kit's own names, and a client's folder called
+// features/ or plans/ holds the client's code.
+//
 // FAIL OPEN. Any error in this script, no git, a check that cannot be
 // started or runs out of time: exit 0. A hook bug must never trap the owner.
 //
@@ -53,6 +63,10 @@ import { fileURLToPath } from 'node:url';
 const ALLOW = 0;
 const SEND_BACK = 2;
 const ROOT = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+// The client's folder of an external project; empty everywhere else.
+const CODE = (process.env.CHECK_ON_STOP_CODE || '').trim();
+// Where the code is, and so where git is asked and the check is run.
+const WHERE = CODE || ROOT;
 const STATE = process.env.CHECK_ON_STOP_STATE || '';
 const COMMAND = (process.env.CHECK_ON_STOP_COMMAND || '').trim();
 // Under the hook's own timeout in hooks/hooks.json, so this script ends
@@ -62,11 +76,17 @@ const SHOWN_LINES = 40;
 const FAST_FOOTER = /^fast mode on$/i;
 const RECORD_FOLDERS = ['project-os/', 'plans/', 'features/', 'backups/', '.tmp/', '.claude/'];
 
-/** True for a changed path the project's check can be expected to read. */
-export function isCode(file) {
+/**
+ * True for a changed path the project's check can be expected to read. In
+ * the client's folder of an external project the kit keeps no records, so
+ * there only markdown is left out.
+ */
+export function isCode(file, inClientFolder = false) {
   const clean = file.replace(/\\/g, '/');
 
   if (/\.md$/i.test(clean)) return false;
+
+  if (inClientFolder) return true;
 
   return !RECORD_FOLDERS.some((folder) => clean.startsWith(folder));
 }
@@ -221,23 +241,23 @@ function main() {
   // Every new file by its own name: a folder's time of change does not move
   // when a file inside it is edited.
   const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], {
-    cwd: ROOT,
+    cwd: WHERE,
     encoding: 'utf8',
   });
 
   if (status.status !== 0 || typeof status.stdout !== 'string') process.exit(ALLOW);
 
-  const code = changedIn(status.stdout).filter(isCode);
+  const code = changedIn(status.stdout).filter((file) => isCode(file, CODE !== ''));
 
   if (code.length === 0) process.exit(ALLOW);
 
-  const fingerprint = fingerprintOf(ROOT, code);
+  const fingerprint = fingerprintOf(WHERE, code);
   const kept = readState();
 
   if (kept.passed === fingerprint || kept.failed === fingerprint) process.exit(ALLOW);
 
   const check = spawnSync(COMMAND, {
-    cwd: ROOT,
+    cwd: WHERE,
     encoding: 'utf8',
     shell: true,
     timeout: CHECK_MS,

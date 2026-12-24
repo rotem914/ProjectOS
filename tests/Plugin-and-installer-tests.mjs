@@ -566,6 +566,56 @@ try {
   fs.mkdirSync(HOME_OFF, { recursive: true });
   r = install(kitProject(path.join(TMP, 'no plugin')), ['--dry'], { home: HOME_OFF });
   t('without the plugin folder the dry run still says NOT wired yet', r.code === 0 && r.out.includes('NOT wired yet') && !r.out.includes('plugin:'), r.out);
+  // ---- an external project (2026-12-25) -------------------------------------
+  // The owner's folder holds a client's repository in a folder of its own,
+  // named by project-os/Code-folder.json. Session start says so. A setting
+  // that names nothing, and a session opened on the client's folder, are said
+  // out loud. The plugin's own copy of the guard holds the client's folder.
+  {
+    const EXT = kitProject(path.join(TMP, 'external'));
+    fs.mkdirSync(path.join(EXT, 'acme-app', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(EXT, 'acme-app', 'src'), { recursive: true });
+    const setting = (value) => fs.writeFileSync(path.join(EXT, 'project-os', 'Code-folder.json'), typeof value === 'string' ? value : JSON.stringify(value));
+    const writeTo = (...parts) => pay(EXT, { tool_name: 'Write', tool_input: { file_path: fwd(path.join(EXT, ...parts)), content: 'x' } });
+    r = dispatch('session', {}, EXT);
+    t('external: with no setting, session start says nothing of a client folder', r.code === 0 && r.out.includes('hooks active for') && !r.out.includes('external project') && !r.out.includes('names no client folder'), r.out);
+    r = dispatch('pretool', writeTo('acme-app', 'CLAUDE.md'), EXT);
+    t('external: with no setting, a CLAUDE.md in a subfolder passes as it always did', r.code === 0, r.err);
+    setting({ folder: 'acme-app' });
+    r = dispatch('session', {}, EXT);
+    t('external: session start names the client\'s repository, after the active line', r.code === 0 && r.out.indexOf('hooks active for') >= 0 && r.out.indexOf('hooks active for') < r.out.indexOf(`[ProjectOS plugin] external project: the client's repository is acme-app/, inside ${fwd(EXT)}.`), r.out);
+    t('external: a session on the owner\'s folder gets no word about where it was opened', !r.out.includes('was opened on the client'), r.out);
+    r = dispatch('session', {}, path.join(EXT, 'acme-app'));
+    t('external: a session opened on the client\'s folder is told to open on the owner\'s', r.code === 0 && r.out.includes(`this session was opened on the client's folder, ${fwd(path.join(EXT, 'acme-app'))}.`) && r.out.includes(`open one on ${fwd(EXT)} instead`), r.out);
+    r = dispatch('session', {}, path.join(EXT, 'acme-app', 'src'));
+    t('external: and so is one opened deeper inside it', r.code === 0 && r.out.includes('was opened on the client'), r.out);
+    r = dispatch('prompt', {}, EXT);
+    t('external: a prompt carries no extra line', r.code === 0 && !r.out.includes('external project'), r.out);
+    r = dispatch('pretool', writeTo('acme-app', 'CLAUDE.md'), EXT);
+    t('external: the plugin\'s guard refuses a CLAUDE.md into the client\'s folder', r.code === 2 && r.err.includes('the client\'s folder') && r.err.includes('live in the project folder above it'), r.err);
+    r = dispatch('pretool', writeTo('acme-app', '.claude', 'launch.json'), path.join(EXT, 'acme-app'));
+    t('external: from a session opened on the client\'s folder too', r.code === 2 && r.err.includes('the client\'s folder'), r.err);
+    r = dispatch('pretool', writeTo('acme-app', 'src', 'new.js'), EXT);
+    t('external: and lets the client\'s code through', r.code === 0, r.err);
+    for (const [what, value, why] of [
+      ['a folder that is not there', { folder: 'missing' }, 'the folder "missing" is not there'],
+      ['a folder outside the project', { folder: '../elsewhere' }, '"../elsewhere" is not a folder inside this project'],
+      ['an absolute path', { folder: 'C:/code/acme-app' }, 'is not a folder inside this project'],
+      ['one of the kit\'s own folders', { folder: 'project-os' }, '"project-os" is one of ProjectOS\'s own folders'],
+      ['no folder', {}, 'it names no folder'],
+      ['text that is not JSON', '{ folder: acme-app', 'it is not valid JSON'],
+    ]) {
+      setting(value);
+      r = dispatch('session', {}, EXT);
+      t(`external: a setting naming ${what} is said out loud, with the reason`, r.code === 0 && r.out.includes('names no client folder') && r.out.includes(why) && r.out.includes('NOT protected') && !r.out.includes('external project:'), r.out);
+    }
+    fs.mkdirSync(path.join(EXT, 'plain'), { recursive: true });
+    setting({ folder: 'plain' });
+    r = dispatch('session', {}, EXT);
+    t('external: a folder that is no repository of its own is said out loud too', r.code === 0 && r.out.includes('"plain" is not a repository of its own'), r.out);
+    r = dispatch('pretool', writeTo('acme-app', 'CLAUDE.md'), EXT);
+    t('external: and under such a setting the project is read as internal', r.code === 0, r.err);
+  }
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

@@ -137,6 +137,28 @@
 // conversations-lint) keeps it, and the plugin stands down there. In the kit
 // repository itself it does not run, as the check does not.
 //
+// AN EXTERNAL PROJECT (2026-12-25). ProjectOS sits with a project in one of
+// two ways. Internal: the kit lives inside the project's own repository, the
+// way of every project with no project-os/Code-folder.json. External: the
+// project folder is the owner's, and the code is a client's repository in a
+// folder inside it, which that file names. The folder guard keeps every file
+// of ProjectOS's and Claude's own out of the client's folder (its own header,
+// THE CLIENT'S FOLDER, has the whole rule and the setting's limits; the
+// reading below is the same one). Three things follow here:
+//  - The check when a turn ends is run in the client's folder, where the
+//    code is. Asked in the project folder, git shows the owner's records
+//    alone and the check never ran.
+//  - Session start says the project is external and names the client's
+//    folder, so the assistant knows where the code is and where nothing of
+//    ours goes.
+//  - Two things are said out loud at session start instead of passing in
+//    silence: a setting that names no client folder (the project is then
+//    read as internal and that folder is not protected), and a session
+//    opened on the client's folder itself. Claude Code writes its own
+//    settings folder into the folder a session is opened on, which is the
+//    one file of ours no guard can keep out, since the application writes
+//    it and not the assistant.
+//
 // FAIL OPEN. Any error of its own exits 0 silently. Set PROJECTOS_PLUGIN_LOG
 // to a file path to get one line per call appended there, for diagnosis.
 //
@@ -252,6 +274,55 @@ function aboveProjectsLine(dir) {
     ? `the ProjectOS project is the folder inside it, ${shown}. Open the session in that folder itself`
     : `the ProjectOS projects are the folders inside it: ${shown}. Open the session in one of those folders itself`;
   return `[ProjectOS plugin] rules and guards OFF here, in ${norm(dir)}: ${which} to switch them on.`;
+}
+
+// The client's folder of an external project, read as the folder guard reads
+// it: a folder inside the project, never one of the kit's or the tools' own,
+// and a repository of its own. Returns { folder, full } for one that stands,
+// { why } for a setting that names nothing, and null with no setting at all.
+const CODE_SETTING = path.join('project-os', 'Code-folder.json');
+const NEVER_CODE = new Set(['project-os', '.claude', '.codex', '.git', '.tmp', 'plans', 'backups', 'features', 'node_modules']);
+
+function codeFolderOf(root) {
+  const file = path.join(root, CODE_SETTING);
+  if (!fs.existsSync(file)) return null;
+  let kept;
+  try {
+    kept = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return { why: 'it is not valid JSON' };
+  }
+  const named = kept && typeof kept.folder === 'string' ? norm(kept.folder.trim()).replace(/^(?:\.\/)+/, '') : '';
+  if (!named) return { why: 'it names no folder' };
+  if (/^(?:[A-Za-z]:|\/|~)/.test(named)) return { why: `"${named}" is not a folder inside this project` };
+  const parts = named.split('/');
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return { why: `"${named}" is not a folder inside this project` };
+  if (NEVER_CODE.has(parts[0].toLowerCase())) return { why: `"${named}" is one of ProjectOS's own folders` };
+  const full = path.join(root, ...parts);
+  try {
+    if (!fs.statSync(full).isDirectory()) return { why: `"${named}" is not a folder` };
+  } catch {
+    return { why: `the folder "${named}" is not there` };
+  }
+  if (!fs.existsSync(path.join(full, '.git'))) return { why: `"${named}" is not a repository of its own` };
+  return { folder: named, full };
+}
+
+// The session lines an external project adds, after the active line.
+function externalLines(root) {
+  const code = codeFolderOf(root);
+  if (!code) return [];
+  if (code.why) {
+    return [`[ProjectOS plugin] ${norm(CODE_SETTING)} names no client folder in ${norm(root)}: ${code.why}. The project is read as internal, so the client's folder is NOT protected from ProjectOS's and Claude's own files. Tell the owner before any other work.`];
+  }
+  const lines = [`[ProjectOS plugin] external project: the client's repository is ${code.folder}/, inside ${norm(root)}. The code is there. Nothing of ProjectOS's or Claude's own is ever written there, and the folder guard refuses it.`];
+  const session = process.env.CLAUDE_PROJECT_DIR ? norm(path.resolve(process.env.CLAUDE_PROJECT_DIR)) : '';
+  const client = norm(path.resolve(code.full));
+  const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  if (session && (fold(session) === fold(client) || fold(session).startsWith(`${fold(client)}/`))) {
+    lines.push(`[ProjectOS plugin] this session was opened on the client's folder, ${session}. Claude Code writes its own settings folder into the folder a session is opened on, so it will land in the client's repository. Tell the owner now: close this session and open one on ${norm(root)} instead.`);
+  }
+  return lines;
 }
 
 function isKitItself(root) {
@@ -719,7 +790,9 @@ function approve(root) {
   }
   all[key] = command;
   fs.writeFileSync(APPROVED, `${JSON.stringify(all, null, 2)}\n`, 'utf8');
-  return `Approved on this computer: when a turn ends with changed code in ${norm(root)}, the plugin runs \`${command}\`.`;
+  const code = codeFolderOf(root);
+  const where = code && code.full ? norm(code.full) : norm(root);
+  return `Approved on this computer: when a turn ends with changed code in ${where}, the plugin runs \`${command}\`${code && code.full ? ' there' : ''}.`;
 }
 
 // A project that wires its own check on Stop keeps it.
@@ -735,10 +808,13 @@ function runCheck(rawPayload, root) {
   const script = guardScript('Check-on-stop.mjs');
   if (!fs.existsSync(script)) { log('stop: Check-on-stop.mjs is missing, allow'); return 0; }
   const state = path.join(CHECK_STATES, `${Buffer.from(approvalKey(root)).toString('hex').slice(-80)}.json`);
+  // In an external project the code is in the client's folder (see AN
+  // EXTERNAL PROJECT above); everywhere else the variable is empty.
+  const code = codeFolderOf(root);
   const r = spawnSync(process.execPath, [script], {
     input: rawPayload,
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: root, CHECK_ON_STOP_COMMAND: command, CHECK_ON_STOP_STATE: state },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root, CHECK_ON_STOP_COMMAND: command, CHECK_ON_STOP_STATE: state, CHECK_ON_STOP_CODE: code && code.full ? code.full : '' },
     timeout: 170000,
   });
   if (r.status === 2) {
@@ -896,6 +972,8 @@ try {
       // marker with a stale guard lost its "OFF" line (fixed 2026-10-01).
       const stale = staleLine(root);
       if (stale) lines.push(stale);
+      // An external project says so, whatever the marker's state.
+      lines.push(...externalLines(root));
       process.stdout.write(lines.join('\n') + '\n');
     } else if (!kit) {
       log('marker is not valid JSON, reminders off');
