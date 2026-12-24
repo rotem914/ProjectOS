@@ -3815,6 +3815,41 @@ async function sessionFacts(
   }
 }
 
+// The size the app's own context figure is measured against, in tokens: the
+// point where the conversation is compacted, which can be far below the
+// model's whole window. The engine's plain percentage is of the whole window,
+// so on a model that compacts at 400K out of a million the row said 32% while
+// the app said 81% (owner, 2026-12-25). Only the itemized reading carries the
+// size; "summary" is estimated on this computer and sends no request. Null
+// when it cannot be read, and before the first answer, when nothing is
+// measured.
+async function fillLimitOf($: Dollar, context: { tokens?: number }): Promise<number | null> {
+  if (context.tokens === undefined) {
+    return null
+  }
+
+  try {
+    const itemized = await $.session.usage({ breakdown: 'summary' })
+    const limit = itemized.context.breakdown?.rawMaxTokens
+
+    return typeof limit === 'number' && limit > 0 ? limit : null
+  } catch (error) {
+    note($, 'reading where the conversation is compacted failed', error)
+
+    return null
+  }
+}
+
+// The fill as a whole percentage of that size, or the engine's own
+// percentage where the size is not known.
+function fillOf(context: { tokens?: number; percent?: number }, limit: number | null): number | null {
+  if (context.tokens === undefined || limit === null) {
+    return context.percent ?? null
+  }
+
+  return Math.min(100, Math.round((context.tokens / limit) * 100))
+}
+
 // How full the conversation is, and how much of the account's five-hour
 // window is used. The session has no fill before its first answer, and none
 // right after a compaction: the row shows nothing then; the window is absent
@@ -3822,7 +3857,7 @@ async function sessionFacts(
 async function passFill($: Dollar): Promise<void> {
   try {
     const usage = await $.session.usage()
-    const fill = usage.context.percent ?? null
+    const fill = fillOf(usage.context, await fillLimitOf($, usage.context))
     const window = await sessionFacts($, await sessionWindowShown($, sessionWindowOf(usage.rateLimits)))
 
     await writeFacts($, now => (now === null ? now : { ...now, fill, ...window }))
@@ -4648,9 +4683,10 @@ export function registerProjectBand(on: On): void {
   on('session.measure', EVERY_MEASURE, ($, e, next) => {
     try {
       const reported = sessionWindowOf(e.rateLimits)
-      const fill = e.context.percent ?? null
+      const context = e.context
 
       inBackground($, 'writing the measurement failed', async () => {
+        const fill = fillOf(context, await fillLimitOf($, context))
         const window = await sessionFacts($, await sessionWindowShown($, reported))
 
         await writeFacts($, now => (now === null ? now : { ...now, fill, ...window }))

@@ -140,6 +140,9 @@ type World = {
   promptHoldMs: number
   /** How full the conversation is, in percent; null before its first answer. */
   fill: number | null
+  /** The tokens in use, and the size at which the conversation is compacted. */
+  tokens: number | null
+  compactsAt: number | null
   /** The five-hour window used, in percent; null off a subscription. */
   session: number | null
   /** When that window resets, as the engine reports it; null for none. */
@@ -259,6 +262,8 @@ function worldOf(changes: Partial<World> = {}): World {
     isPromptRefused: false,
     promptHoldMs: 0,
     fill: null,
+    tokens: null,
+    compactsAt: null,
     session: null,
     sessionResets: null,
     heavyOut: '',
@@ -549,10 +554,18 @@ function install(on: On, changes: Partial<World> = {}): Kit {
 
     return { text: e.text }
   })
-  on('session.usage', () => ({
+  on('session.usage', (_, e) => ({
     value: {
       startedAt: startOfTime,
-      context: { window: 200_000, ...(world.fill === null ? {} : { percent: world.fill }) },
+      context: {
+        window: 200_000,
+        ...(world.fill === null ? {} : { percent: world.fill }),
+        ...(world.tokens === null ? {} : { tokens: world.tokens }),
+        // Itemized only when asked for, as the engine answers it.
+        ...(world.compactsAt === null || !JSON.stringify(e).includes('summary')
+          ? {}
+          : { breakdown: { rawMaxTokens: world.compactsAt } as never }),
+      },
       rateLimits:
         world.session === null
           ? []
@@ -3061,6 +3074,51 @@ describe('the shortcut buttons', () => {
     kit.world.fill = null
     await endTurn($, kit)
     expect(await ui.find({ type: 'Text', text: '42%' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  // The app measures the conversation against the point where it is
+  // compacted, which can be far below the model's whole window. The figures
+  // are the owner's own (2026-12-25): the app said 81%, the row 32%.
+  onEachSurface('the fill is measured against where the conversation is compacted', async ($, on, surface) => {
+    const kit = install(on, { changed: 2, fill: 32, tokens: 323_300, compactsAt: 400_000 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await ui.find({ type: 'Text', text: '81%' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: '32%' })).toBeFalsy()
+
+    // A measurement the engine pushes between turns is read the same way.
+    await $.session
+      .measure({
+        startedAt: 0,
+        context: { window: 1_000_000, percent: 36, tokens: 360_000 },
+        rateLimits: [],
+        changed: ['context'],
+      } as never)
+      .catch((error: unknown) => {
+        if (!String(error).includes('no implementation for session.measure')) throw error
+      })
+    await kit.clock.settle()
+    expect(await ui.find({ type: 'Text', text: '90%' })).toBeTruthy()
+
+    // Past that point it reads full, never over.
+    kit.world.tokens = 430_000
+    await endTurn($, kit)
+    expect(await ui.find({ type: 'Text', text: '100%' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  onEachSurface('where that point cannot be read, the fill is the engine\'s own percentage', async ($, on, surface) => {
+    const kit = install(on, { changed: 2, fill: 32, tokens: 323_300 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await ui.find({ type: 'Text', text: '32%' })).toBeTruthy()
     await ui.unmount()
   })
 
