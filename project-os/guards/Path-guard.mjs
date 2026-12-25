@@ -1130,19 +1130,25 @@ function isExtraRoot(full, rootKey) {
 //
 // The client's developers must never find a file of ProjectOS or of Claude
 // in their repository (owner, 2026-12-25: "external, with no effect at all").
-// Git cannot carry a file from the outer folder into the client's
-// repository: a git command run there sees that repository alone. Only a
-// write can put one there, and this refuses that write. In the client's
-// folder the assistant writes the client's code and nothing of ours: no
-// CLAUDE.md, no project-os or .claude folder, no .mcp.json. A delete and a
-// move count, as every write does here; a stray file of ours found there is
-// the owner's to remove.
+// An ordinary git command in the client's folder sees that repository alone,
+// so what puts a file of ours there is a write, and this refuses the writes it
+// recognises. In the client's folder the assistant writes the client's code
+// and nothing of ours: no CLAUDE.md, no project-os, .claude or .tmp folder, no
+// .mcp.json. A delete counts too, as every write does here.
 //
-// A file or a folder of one of those names that the client's own repository
-// already tracks is theirs (their developers may use Claude Code too), and
-// stays editable. Git is asked, and when it cannot answer the write is
-// refused: this is the one place where the unproven write is the one that
-// hurts, and the owner can always make it by hand.
+// TWO LAYERS. This one reads commands, and a command has more spellings than
+// any reader knows (review 2026-12-25: a variable, a pipeline, a script that
+// lists a folder). So it is the first layer and no promise. The promise is
+// kept by Client-folder-check.mjs beside this file, which looks at what is IN
+// the client's repository when a turn ends, however it got there, before the
+// owner can push it. A shape this layer misses is caught there; a shape is
+// added here only when it is an ordinary way to write.
+//
+// A file or a folder of one of those names that the client's repository
+// already carries in its last commit is theirs (their developers may use
+// Claude Code too), and stays editable. The commit is asked and never the
+// index, which `git add` writes. When git cannot answer the write is refused:
+// the owner can always make it by hand.
 //
 // The kit's rule files do not exist in the client's folder either. A
 // client's document whose name ends in _rules.md is theirs, not a rule of
@@ -1160,13 +1166,66 @@ const CODE_SETTING = 'Code-folder.json';
 const NEVER_CODE = new Set(['project-os', '.claude', '.codex', '.git', '.tmp', 'plans', 'backups', 'features', 'node_modules']);
 // Ours, never theirs to receive: a folder of this name at any depth, a file
 // of this name at any depth. Lower-case, as every resolved path here is.
-const OUR_FOLDERS = new Set(['.claude', 'project-os']);
+// `.tmp` is the scratch folder: with the shell standing in the client's
+// folder, a relative .tmp/x lands in their repository.
+const OUR_FOLDERS = new Set(['.claude', 'project-os', '.tmp']);
 const OUR_FILES = new Set(['claude.md', 'claude.local.md', 'claude-kit.md', '.mcp.json']);
 const CLIENT_GIT_MS = 5000;
 
 // The client's folder of the project this run judges, or null: set once per
 // verdict, from the root as the session spelled it.
 let CODE_FOLDER = null;
+// The names of ours the client's last commit carries, read at most once per
+// run: asked once per word, a long brace list ran past the plugin's time
+// limit, and a guard that runs out of time lets the whole call through.
+let CLIENT_NAMES = null;
+
+/**
+ * The part of `rel`, a path inside the client's folder, that is a name of
+ * ours, lower-cased: the folder up to and including .claude or project-os, or
+ * the whole path of a file. Null when it holds none, and for anything under
+ * node_modules, which is installed there and never committed. A closing dot
+ * or space is dropped, as Windows drops it, and so is a closing bracket the
+ * command's own grouping left on the last word.
+ */
+function ourPart(rel) {
+  const parts = String(rel).toLowerCase().split('/').map(plainPart);
+  if (parts.includes('node_modules')) return null;
+  const at = parts.findIndex((part) => OUR_FOLDERS.has(part));
+  if (at >= 0) return parts.slice(0, at + 1).join('/');
+  return OUR_FILES.has(parts[parts.length - 1]) ? parts.join('/') : null;
+}
+const plainPart = (part) => part.replace(part.includes('(') ? /[. ]+$/ : /[. )]+$/, '') || part;
+
+/** Git's environment without the variables that point it at another repository. */
+function clientGitEnv() {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX']) delete env[name];
+  return env;
+}
+
+/** The names of ours a commit of the repository at `full` carries, as ourPart gives them. */
+function ourNamesAt(full, commit = 'HEAD') {
+  const names = new Set();
+  try {
+    const asked = spawnSync('git', ['ls-tree', '-r', '--name-only', '-z', commit], {
+      cwd: full,
+      encoding: 'utf8',
+      timeout: CLIENT_GIT_MS,
+      maxBuffer: 256 * 1024 * 1024,
+      windowsHide: true,
+      env: clientGitEnv(),
+    });
+    if (asked.status !== 0 || typeof asked.stdout !== 'string') return names;
+    for (const name of asked.stdout.split('\0')) {
+      const ours = name && ourPart(name);
+      if (ours) names.add(ours);
+    }
+  } catch {
+    // Git gave no answer: nothing is known to be the client's.
+  }
+  return names;
+}
 
 /**
  * The client's folder of an external project rooted at `root`, as
@@ -1188,49 +1247,112 @@ function codeFolderOf(root) {
   if (NEVER_CODE.has(parts[0].toLowerCase())) return null;
   const full = path.join(String(root), ...parts);
   try {
-    if (!fs.statSync(full).isDirectory() || !fs.existsSync(path.join(full, '.git'))) return null;
+    if (!fs.statSync(full).isDirectory()) return null;
+    // A repository's .git folder holds a HEAD; a worktree's and a submodule's
+    // .git is a file. An empty folder of that name is none.
+    const dotGit = path.join(full, '.git');
+    if (!fs.statSync(dotGit).isFile() && !fs.existsSync(path.join(dotGit, 'HEAD'))) return null;
   } catch {
     return null;
   }
-  return { full, key: norm(full).toLowerCase() };
+  return { full, key: norm(full).toLowerCase(), root: norm(String(root)).toLowerCase(), rootFull: String(root) };
+}
+
+/** Whether the client's last commit carries `ours`, a name as ourPart gives it. */
+function clientCarries(ours) {
+  if (CLIENT_NAMES === null) CLIENT_NAMES = ourNamesAt(CODE_FOLDER.full);
+  return CLIENT_NAMES.has(ours);
 }
 
 /**
- * Whether the client's repository tracks `rel`, a file or a folder inside
- * it, whatever its letters' case. False when git cannot say.
+ * Where `full` (resolved, lower-cased) sits inside the client's folder: ''
+ * for the folder itself, a relative path inside it, null outside it. A
+ * wildcard in the folder's own part of the path is read as the shell reads
+ * it, so `acme-ap*` is the client's folder.
  */
-function clientTracks(rel) {
+function insideClient(full) {
+  if (!CODE_FOLDER || !full) return null;
+  const key = CODE_FOLDER.key.split('/');
+  const parts = full.split('/');
+  if (parts.length < key.length) return null;
+  for (let k = 0; k < key.length; k++) {
+    if (parts[k] === key[k]) continue;
+    const part = plainPart(parts[k]);
+    if (part !== key[k] && !(/[*?[]/.test(part) && globMatches(part, key[k]))) return null;
+  }
+  return parts.slice(key.length).join('/');
+}
+
+/** Whether a wildcard name matches `name`; true for one this cannot read. */
+function globMatches(pattern, name) {
   try {
-    const asked = spawnSync('git', ['-c', 'core.quotePath=false', 'ls-files', '--', `:(icase,literal)${rel}`], {
-      cwd: CODE_FOLDER.full,
-      encoding: 'utf8',
-      timeout: CLIENT_GIT_MS,
-      windowsHide: true,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-    });
-    return asked.status === 0 && typeof asked.stdout === 'string' && asked.stdout.trim() !== '';
+    const re = pattern.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*+/g, '.*').replace(/\?/g, '.').replace(/\[!/g, '[^');
+    return new RegExp(`^${re}$`).test(name);
   } catch {
-    return false;
+    return true;
   }
 }
 
 /**
  * Why a write to `full` (resolved, lower-cased) is refused as a file of ours
  * landing in the client's folder, or null: not an external project, not in
- * that folder, not one of our names, or a name the client's own repository
- * tracks.
+ * that folder, not one of our names, or a name the client's own last commit
+ * carries.
  */
 function clientFolderReason(full, what) {
-  if (!CODE_FOLDER || full === CODE_FOLDER.key || !inside(full, CODE_FOLDER.key)) return null;
-  const rel = full.slice(CODE_FOLDER.key.length + 1);
-  const parts = rel.split('/');
+  const rel = insideClient(full);
+  if (!rel) return null;
   // Git's own records of the client's repository are not a file in its tree.
-  if (parts[0] === '.git') return null;
-  const at = parts.findIndex((part) => OUR_FOLDERS.has(part));
-  const ours = at >= 0 ? parts.slice(0, at + 1).join('/') : OUR_FILES.has(parts[parts.length - 1]) ? rel : null;
-  if (ours === null || clientTracks(ours)) return null;
+  if (rel === '.git' || rel.startsWith('.git/')) return null;
+  const ours = ourPart(rel);
+  if (ours === null || clientCarries(ours)) return null;
   const folder = path.basename(CODE_FOLDER.full);
   return `the client's folder: ${what || 'this command'} writes "${rel}" into "${folder}", the client's repository, and "${ours}" is a name of ProjectOS's or Claude's own that their repository does not carry`;
+}
+
+/**
+ * Why moving `sources` away is refused, or null. A write into the client's
+ * folder is refused only while the setting names that folder and the folder
+ * is a repository, so moving either one away, for a moment, switches the rule
+ * off (review 2026-12-25, run live). Elsewhere a move's source is not judged.
+ */
+function switchReason(sources, what, base) {
+  if (!CODE_FOLDER) return null;
+  const kit = `${CODE_FOLDER.root}/project-os`;
+  const held = [`${kit}/code-folder.json`, CODE_FOLDER.key, `${CODE_FOLDER.key}/.git`];
+  for (const source of sources) {
+    const from = resolveStatic(String(source ?? ''), base.toLowerCase());
+    if (from.dynamic || !from.full) continue;
+    const full = from.full.split('/').map(plainPart).join('/');
+    const hit = held.find((one) => one === full || one.startsWith(`${full}/`));
+    if (hit && ownerSaidUpdateRule() === false) {
+      return `the client's folder: ${what} moves "${String(source)}" away, and it is part of what keeps ProjectOS's and Claude's own files out of the client's repository`;
+    }
+  }
+  return null;
+}
+
+/**
+ * A resolved, lower-cased path as the disk spells it, or null when it is not
+ * there. Every path here is compared in lower case, and a disk that tells
+ * letters apart (Linux) finds nothing under that spelling.
+ */
+function onDisk(full) {
+  const rootKey = CODE_FOLDER ? CODE_FOLDER.root : null;
+  if (!rootKey || !inside(full, rootKey)) return fs.existsSync(full) ? full : null;
+  let at = CODE_FOLDER.rootFull;
+  for (const part of full.slice(rootKey.length + 1).split('/').filter(Boolean)) {
+    const next = path.join(at, part);
+    if (fs.existsSync(next)) { at = next; continue; }
+    try {
+      const found = fs.readdirSync(at).find((name) => name.toLowerCase() === part);
+      if (!found) return null;
+      at = path.join(at, found);
+    } catch {
+      return null;
+    }
+  }
+  return at;
 }
 
 /** Whether `p`, a path on disk or null, is a folder. Never throws. */
@@ -1260,39 +1382,52 @@ function ourNamesIn(dir) {
  * written). So when the destination is the client's folder or a folder
  * inside it, every source is read for the name it lands under.
  *
- * A destination is a folder when it ends in a slash or is a folder on disk;
- * anything else is the landing path itself, already read by name. A source
- * that stands for a folder's whole content, a dot or a wildcard, is read off
- * the disk: when that folder holds a name of ours, the copy would carry it.
- * With `contents`, every source is such a folder (robocopy, and xcopy from a
- * folder). A folder copied whole is read by its own name only: what lies
- * deeper inside it is for the check before a commit.
+ * A destination is a folder when it ends in a slash, is a folder on disk, or
+ * is not there yet and its name has no ending (`mkdir acme-app/new && cp
+ * CLAUDE.md acme-app/new`); anything else is the landing path itself,
+ * already read by name. `folder` says the program always takes it as one. A
+ * source that stands for a folder's whole content, a dot or a wildcard, is
+ * read off the disk: when that folder holds a name of ours the wildcard
+ * matches, the copy would carry it. `dots` says a `*` takes a name that
+ * starts with a dot, as every shell but bash reads it. With `contents`,
+ * every source is such a folder (robocopy, and xcopy from a folder). A
+ * folder copied whole is read by its own name only, and a source built at
+ * run time is not read: both are for the check when a turn ends.
  *
  * Runs only for an external project and a destination in the client's
  * folder, so an internal project never reaches the disk here.
  */
-function landingReason(sources, dest, what, base, contents = false) {
+function landingReason(sources, dest, what, base, { contents = false, folder = false, dots = false } = {}) {
   if (!CODE_FOLDER || !dest) return null;
-  const spelled = String(loopValue(dest) ?? dest);
-  const to = resolveStatic(spelled, base.toLowerCase());
-  if (to.dynamic || !to.full || !inside(to.full, CODE_FOLDER.key)) return null;
-  if (!/[\\/]["']?$/.test(spelled) && !isFolderOnDisk(spelledPath(spelled, base))) return null;
-  for (const source of sources) {
-    const clean = String(source ?? '').replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '');
-    if (!clean) continue;
-    const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\')) + 1;
-    const name = clean.slice(cut).toLowerCase();
-    const isPattern = /[*?[]/.test(name);
-    const whole = contents || name === '.' || isPattern;
-    const folder = isPattern ? clean.slice(0, cut) || '.' : clean;
-    const names = whole ? ourNamesIn(spelledPath(folder, base) ?? '') : [name];
-    for (const one of names) {
-      if (!one || one === '..') continue;
-      const reason = clientFolderReason(`${to.full}/${one}`, what);
-      if (reason) return reason;
+  for (const spelled of loopSpellings(dest)) {
+    const to = resolveStatic(spelled, base.toLowerCase());
+    if (to.dynamic || insideClient(to.full) === null) continue;
+    const there = onDisk(to.full.split('/').map(plainPart).join('/'));
+    const isFolder = folder || /[\\/]["']?$/.test(spelled) || /[*?[]/.test(spelled)
+      || (there ? isFolderOnDisk(there) : !path.basename(to.full).includes('.'));
+    if (!isFolder) continue;
+    for (const source of sources.flatMap(loopSpellings)) {
+      for (const one of landingNames(source, base, contents, dots)) {
+        const reason = clientFolderReason(`${to.full}/${one}`, what);
+        if (reason) return reason;
+      }
     }
   }
   return null;
+}
+
+/** The names one source of a copy lands under, lower-cased (see landingReason). */
+function landingNames(source, base, contents, dots) {
+  const clean = String(source ?? '').replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '');
+  if (!clean) return [];
+  const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\')) + 1;
+  const name = plainPart(clean.slice(cut).toLowerCase());
+  const isPattern = /[*?[]/.test(name);
+  if (!contents && !isPattern && name !== '.' && name !== '..') return name ? [name] : [];
+  const from = resolveStatic(isPattern ? clean.slice(0, cut) || '.' : clean, base.toLowerCase());
+  const names = from.dynamic || !from.full ? [] : ourNamesIn(onDisk(from.full) ?? '');
+  if (!isPattern) return names;
+  return names.filter((one) => (dots || !one.startsWith('.') || name.startsWith('.')) && globMatches(name, one));
 }
 
 // ---------------------------------------------------------------------------
@@ -1324,7 +1459,7 @@ function isRuleFile(full, rootKey) {
   const f = String(full).toLowerCase();
   if (!inside(f, rootKey) || f === rootKey) return false;
   // The client's folder holds the client's files: none is a rule of ours.
-  if (CODE_FOLDER && inside(f, CODE_FOLDER.key)) return false;
+  if (insideClient(f) !== null) return false;
   const rel = f.slice(rootKey.length + 1);
   const name = rel.slice(rel.lastIndexOf('/') + 1);
   if (rel === 'claude.md') return true;
@@ -1412,27 +1547,23 @@ function stillBeingSetUp(spelled, full) {
 /**
  * The setting that names the client's folder is written by the install, which
  * runs on the owner's "install", not on Update rule. An install is under way
- * while the project's CLAUDE.md, or the kit's copy beside it, still holds a
- * setup placeholder; once the last one is filled the setting is locked like
- * any rule. The project folder is read off the path as spelled, two folders
- * up, then as resolved.
+ * while the project's CLAUDE.md still holds a setup placeholder; once the
+ * last one is filled the setting is locked like any rule. Only CLAUDE.md
+ * counts: it is a rule file itself, so nobody can write a placeholder into it
+ * to open this. The kit's copy beside it is not.
  */
-function settingDuringInstall(full, rootKey, spelled) {
+function settingDuringInstall(full, rootKey, root) {
   if (String(full).toLowerCase() !== `${rootKey}/project-os/code-folder.json`) return false;
-  const roots = [spelled ? path.dirname(path.dirname(spelled)) : null, rootKey].filter(Boolean);
-  return roots.some((dir) => ['CLAUDE.md', 'CLAUDE-kit.md'].some((name) => {
-    const file = path.join(dir, name);
-    return stillBeingSetUp(file, file.toLowerCase());
-  }));
+  return stillBeingSetUp(path.join(root, 'CLAUDE.md'), `${rootKey}/claude.md`);
 }
 
 /**
  * Why a write to a rule file is refused now, or null. `spelled` is the path
  * as the command wrote it, resolved, for reading the file on a POSIX disk.
  */
-function ruleFileReason(full, rootKey, what, spelled = null) {
+function ruleFileReason(full, rootKey, what, spelled = null, root = rootKey) {
   if (stillBeingSetUp(spelled, full)) return null;
-  if (settingDuringInstall(full, rootKey, spelled)) return null;
+  if (settingDuringInstall(full, rootKey, root)) return null;
   if (ownerSaidUpdateRule() !== false) return null;
   const rel = String(full).toLowerCase().slice(rootKey.length + 1);
   return `a rule file: ${what} writes to "${rel}", and the owner's last message does not say Update rule`;
@@ -1517,6 +1648,24 @@ function ruleFileScriptRisk(body, prog, root, base, argv) {
 // values (see loopRules), or null. Set by analyze() around checkSegment, and
 // cleared while a script is read: a `$f` in a script is the script's own.
 let LOOP_VARS = null;
+// The words each of those loops walks, by variable, for the one reading that
+// needs the values themselves: what lands in a client's folder.
+let LOOP_LISTS = null;
+
+/**
+ * A word as the loops around it spell it: once per value where it holds one
+ * safe loop variable written plainly, itself where it holds none, and
+ * nothing for any other word built at run time. At most 200 values.
+ */
+function loopSpellings(word) {
+  const text = String(word ?? '');
+  if (!text.includes('$')) return text ? [text] : [];
+  const m = /\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/.exec(text);
+  const name = m && (m[1] ?? m[2]);
+  if (!name || !LOOP_VARS || !LOOP_VARS.has(name)) return [];
+  const spelled = (LOOP_LISTS?.get(name) ?? []).slice(0, 200).map((value) => text.split(`\${${name}}`).join(value).replace(new RegExp(`\\$${name}(?!\\w)`, 'g'), () => value));
+  return spelled.filter((one) => !one.includes('$'));
+}
 
 /**
  * Can a loop over this list word only ever give a relative name with no `..`
@@ -1549,9 +1698,11 @@ function safeLoopWord(w) {
  */
 function loopRules(command) {
   const rules = new Map();
+  rules.lists = new Map();
   for (const m of command.matchAll(/(?:^|[;&|\n({\s])(?:for|select)\s+([A-Za-z_]\w*)(?:\s+in\b([^;&|\n]*))?/g)) {
     const words = m[2] === undefined ? [] : tokenize(m[2], 'bash').filter((t) => !t.redirect).map((t) => t.text);
     rules.set(m[1], (rules.get(m[1]) ?? true) && words.length > 0 && words.every(safeLoopWord));
+    rules.lists.set(m[1], [...(rules.lists.get(m[1]) ?? []), ...words]);
   }
   for (const [name, ok] of rules) {
     if (!ok) continue;
@@ -1618,10 +1769,14 @@ function checkTarget(target, root, what, base = root) {
     return `${what} writes to "${target.replace(/\u0000/g, '')}", a path built at runtime, so it cannot be proven to be inside the project folder. Use a literal path under the project, or the Write tool`;
   }
   if (inside(r.full, rootKey)) {
-    const ours = clientFolderReason(r.full, what);
-    if (ours) return ours;
+    // A loop's target stands for every value it takes, so each is read.
+    for (const one of CODE_FOLDER ? loopSpellings(target) : []) {
+      const to = resolveStatic(one, base.toLowerCase());
+      const ours = to.dynamic ? null : clientFolderReason(to.full, what);
+      if (ours) return ours;
+    }
     if (!isRuleFile(r.full, rootKey)) return null;
-    return ruleFileReason(r.full, rootKey, what, spelledPath(loopValue(target) ?? target, base));
+    return ruleFileReason(r.full, rootKey, what, spelledPath(loopValue(target) ?? target, base), root);
   }
   if (isMemoryFile(r.full)) return null;
   if (isExtraRoot(r.full, rootKey)) return null;
@@ -4374,8 +4529,8 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
       // name, or a folder's content.
       const from = ps[0].text;
       const lands = prog === 'robocopy'
-        ? landingReason(ps.length > 2 ? ps.slice(2).map((t) => `${from}/${t.text}`) : [from], ps[1].text, `\`${prog}\``, base, ps.length <= 2)
-        : landingReason([from], ps[1].text, `\`${prog}\``, base, isFolderOnDisk(spelledPath(from, base)));
+        ? landingReason(ps.length > 2 ? ps.slice(2).map((t) => `${from}/${t.text}`) : [from], ps[1].text, `\`${prog}\``, base, { contents: ps.length <= 2, folder: true, dots: true })
+        : landingReason([from], ps[1].text, `\`${prog}\``, base, { contents: Boolean(CODE_FOLDER) && isFolderOnDisk(spelledPath(from, base)), folder: rest.some((t) => /^\/i$/i.test(t.text)), dots: true });
       if (lands) return lands;
     }
     for (const t of rest) {
@@ -4408,7 +4563,7 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
     if (REMOTE_PATH.test(dest) && !/^[A-Za-z]:/.test(dest)) {
       return `\`scp\` copies to "${dest}", another computer, which is outside the project folder`;
     }
-    return checkTarget(dest, root, '`scp`', base);
+    return checkTarget(dest, root, '`scp`', base) ?? landingReason(ps.slice(0, -1).map((t) => t.text), dest, '`scp`', base);
   }
   if (prog === 'mktemp') {
     const dirs = flagValues(rest, { letters: 'p', stops: '', long: ['tmpdir'] });
@@ -4477,9 +4632,11 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
       // checked a source and `cp -t .tmp <outside file>` refused a copy INTO
       // the project (review 2026-09-25). rsync's -t is --times, not a folder.
       const dirs = prog === 'rsync' ? [] : flagValues(rest, TARGET_DIR_FLAG);
+      const moved = prog === 'mv' ? switchReason((dirs.length > 0 ? ps : ps.slice(0, -1)).map((t) => t.text), '`mv`', base) : null;
+      if (moved) return moved;
       if (dirs.length > 0) {
         for (const d of dirs) {
-          const reason = checkTarget(d, root, `\`${prog}\``, base) ?? landingReason(ps.map((t) => t.text), d, `\`${prog}\``, base);
+          const reason = checkTarget(d, root, `\`${prog}\``, base) ?? landingReason(ps.map((t) => t.text), d, `\`${prog}\``, base, { folder: true });
           if (reason) return reason;
         }
         return null;
@@ -4495,7 +4652,9 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
       if (ps.length < 2) return null;
       // Into a folder, each source lands under its own name (landingReason).
       const dest = ps[ps.length - 1].text;
-      return checkTarget(dest, root, `\`${prog}\``, base) ?? landingReason(ps.slice(0, -1).map((t) => t.text), dest, `\`${prog}\``, base);
+      // rsync copies the content of a source that ends in a slash.
+      const from = ps.slice(0, -1).map((t) => (prog === 'rsync' && /\/["']?$/.test(t.text) ? `${t.text}.` : t.text));
+      return checkTarget(dest, root, `\`${prog}\``, base) ?? landingReason(from, dest, `\`${prog}\``, base);
     }
     // A link is a door out of the folder: check where it POINTS as well.
     if (prog === 'ln') {
@@ -4653,6 +4812,20 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
     if (!glued) k = list.end;
     sawNamedDest = true;
   }
+  if (PS_MOVE.has(prog) || PS_RENAME.has(prog)) {
+    const last = sawNamedDest || PS_RENAME.has(prog) ? groups : groups.slice(0, -1);
+    const moved = switchReason([...last.flat().filter((v) => !named.includes(v)), namedSrc].filter(Boolean), what, base);
+    if (moved) return moved;
+  }
+  // `New-Item -Path acme-app -Name CLAUDE.md` splits the path in two.
+  if (CODE_FOLDER && (prog === 'new-item' || prog === 'ni')) {
+    const at = rest.findIndex((t) => isWord(t) && /^-n(?:a(?:me?)?)?$/i.test(t.text));
+    const name = at >= 0 && rest[at + 1] && !rest[at + 1].redirect ? rest[at + 1].text : null;
+    for (const dir of name ? [...named, ...groups.flat(), '.'].slice(0, 1) : []) {
+      const reason = checkTarget(`${dir}/${name}`, root, what, base);
+      if (reason) return reason;
+    }
+  }
   if (PS_RENAME.has(prog)) {
     const pos = groups.flat().filter((v) => v !== namedSrc && v !== namedName);
     const src = namedSrc ?? pos[0] ?? null;
@@ -4677,7 +4850,7 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
   const lands = (dests, sources) => {
     if (!PS_WRITE_LAST.has(prog)) return null;
     for (const d of dests) {
-      const reason = landingReason(sources, d, what, base);
+      const reason = landingReason(sources, d, what, base, { dots: true });
       if (reason) return reason;
     }
     return null;
@@ -5271,12 +5444,15 @@ function analyze(command, shell, root, depth = 0, cwd = root) {
     }
 
     const saved = LOOP_VARS;
+    const savedLists = LOOP_LISTS;
     LOOP_VARS = loopVars;
+    LOOP_LISTS = loops ? loops.lists : null;
     let reason;
     try {
       reason = checkSegment(tokens, root, shell === 'bash' ? 'bash' : 'powershell', here, depth, seg);
     } finally {
       LOOP_VARS = saved;
+      LOOP_LISTS = savedLists;
     }
     if (reason) return reason;
 
@@ -5328,6 +5504,7 @@ export function verdict(payload) {
   OWNER_WORD_SAID = undefined;
   const root = projectRoot(payload);
   CODE_FOLDER = codeFolderOf(root);
+  CLIENT_NAMES = null;
 
   if (FILE_TOOLS.has(payload.tool_name)) {
     const file = payload.tool_input && (payload.tool_input.file_path ?? payload.tool_input.notebook_path);
@@ -5358,12 +5535,14 @@ function main() {
     );
     return BLOCK;
   }
-  if (reason && reason.startsWith("the client's folder:")) {
+  // Said from inside a script too, after the words that name the script.
+  if (reason && reason.includes("the client's folder:")) {
     process.stderr.write(
       `path-guard: blocked - ${reason}. In an external project the client's repository holds the client's ` +
         "code and nothing of ours: ProjectOS's and Claude's own files live in the project folder above it " +
-        '(CLAUDE.md, the external project rule). Write it there. A stray file of ours found in the ' +
-        "client's folder is the owner's to remove.\n"
+        '(CLAUDE.md, the external project rule). Write it there. A file of ours already in the ' +
+        "client's folder is moved out, into the project's own .tmp/ folder. A file of theirs that has one of " +
+        "these names is moved within their repository with git mv.\n"
     );
     return BLOCK;
   }
@@ -5382,7 +5561,7 @@ function main() {
 // Shared with the destructive guard beside this file: it reads inline scripts
 // with these same helpers. Exporting runs nothing; only the direct run below
 // reads stdin and exits.
-export { INLINE_SCRIPT, SCRIPT_SPAWN_CALLS, maskStrings, callArgs, destShape, receiverBefore, spawnedCommands };
+export { codeFolderOf, ourPart, ourNamesAt, clientGitEnv, INLINE_SCRIPT, SCRIPT_SPAWN_CALLS, maskStrings, callArgs, destShape, receiverBefore, spawnedCommands };
 
 /**
  * Is this file the one node was started on? Compared by the real path as well

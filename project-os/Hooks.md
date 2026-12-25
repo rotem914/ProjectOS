@@ -307,6 +307,17 @@ Both are the same shape: read the tool call from standard input, exit 0 to
 allow, exit 2 with one line on standard error to block, and on any error of
 their own exit 0. That last part is the law below, fail open.
 
+## The check of a client's repository
+
+`guards/Client-folder-check.mjs`, run by the plugin on the Stop event and at
+session start, only in a project whose code is a client's repository in a
+folder of its own (`project-os/Code-folder.json` names it). The folder guard
+refuses the writes it recognises into that folder. This looks at what is there:
+any file of ProjectOS's or Claude's own that git would commit, or that sits in
+a commit not online yet, and that the client's own history does not carry. One
+found sends the assistant back, once, to move it out and to say so. It runs in
+fast mode too. In every other project it does nothing.
+
 ## The check when a turn ends
 
 `guards/Check-on-stop.mjs`, run by the plugin on the Stop event. When the

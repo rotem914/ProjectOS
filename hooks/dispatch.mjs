@@ -151,6 +151,11 @@
 //  - Session start says the project is external and names the client's
 //    folder, so the assistant knows where the code is and where nothing of
 //    ours goes.
+//  - When a turn ends, project-os/guards/Client-folder-check.mjs looks at
+//    what is in the client's repository, however it got there, and sends the
+//    assistant back when a file of ours is on its way to the client. Session
+//    start says it again while one is there. It runs before the check, and in
+//    fast mode too: the owner can push right after any turn.
 //  - Where a setting is there and names no client folder (renamed, removed,
 //    not a repository git can read), the check does not run at all: its
 //    command was written for the client's code, and run in the owner's folder
@@ -373,6 +378,8 @@ function externalLines(root, off, view) {
     ? 'Nothing of ProjectOS\'s or Claude\'s own is ever written there, and the folder guard refuses it.'
     : 'Nothing of ProjectOS\'s or Claude\'s own is ever written there, and NO guard refuses it in this session, so check every path yourself.';
   const lines = [`[ProjectOS plugin] external project: the client's repository is ${shown(code.folder)}/, inside ${norm(root)}. The code is there. ${promise}`];
+  const strays = runClientCheck(root, true);
+  if (strays.length) lines.push(`[ProjectOS plugin] the client's repository holds ${strays.length === 1 ? 'a file' : `${strays.length} files`} of ours: ${strays.slice(0, 5).map(shown).join(', ')}${strays.length > 5 ? ' and more' : ''}. Tell the owner before they push.`);
   const session = process.env.CLAUDE_PROJECT_DIR;
   const client = realPath(code.full);
   if (session && (realPath(session) === client || realPath(session).startsWith(`${client}/`))) {
@@ -968,6 +975,29 @@ function takeNote(payload) {
   }
 }
 
+// What is in the client's repository that is ours (see AN EXTERNAL PROJECT
+// above). On Stop its verdict is passed through; with `list` it returns the
+// files found.
+const CLIENT_STATES = path.join(os.tmpdir(), 'ProjectOS-plugin-client');
+function runClientCheck(root, list = false) {
+  const code = codeFolderOf(root);
+  if (!code || code.why) return list ? [] : 0;
+  const script = guardScript('Client-folder-check.mjs');
+  if (!fs.existsSync(script)) { log('Client-folder-check.mjs is missing, allow'); return list ? [] : 0; }
+  const state = path.join(CLIENT_STATES, `${Buffer.from(approvalKey(root)).toString('hex').slice(-80)}.json`);
+  const r = spawnSync(process.execPath, list ? [script, 'list'] : [script], {
+    input: '',
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root, CLIENT_CHECK_STATE: state },
+    timeout: list ? 8000 : 30000,
+  });
+  if (list) return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : [];
+  if (r.status !== 2) { log(`stop: client folder check ${r.error ? r.error.message : `exit ${r.status}`}`); return 0; }
+  process.stderr.write(r.stderr || 'A file of ours is in the client\'s repository.\n');
+  log('stop: a file of ours in the client\'s repository, sent back');
+  return 2;
+}
+
 function runGuard(name, rawPayload, root) {
   const script = guardScript(name);
   if (!fs.existsSync(script)) return unchecked(name, `${name} is missing from ${norm(path.dirname(script))}`);
@@ -1065,7 +1095,7 @@ try {
     else {
       // Its own catch: a slip in the reply check must never cost the check.
       try { runReplyCheck(raw, root, payload); } catch (err) { log(`stop: reply check error, skipped: ${err && err.message}`); }
-      code = runCheck(raw, root);
+      code = runClientCheck(root) || runCheck(raw, root);
     }
   } else if (mode === 'pretool') {
     const tool = String(payload.tool_name || '');

@@ -56,6 +56,7 @@ Each one ships with its structure already in place and a worked example at the e
 | `project-os/guards/Path-guard.mjs` | The folder guard: refuses the writes it recognises outside the project, and a change to a rule file without the owner's `Update rule`. |
 | `project-os/guards/Destructive-guard.mjs` | The destructive-command guard: refuses the one-way commands it recognises. |
 | `project-os/guards/Check-on-stop.mjs` | The check when a turn ends: runs the project's quick check after a turn that changed code, and sends the assistant back when it fails. |
+| `project-os/guards/Client-folder-check.mjs` | For a project whose code is a client's repository in a folder of its own: when a turn ends, looks for a file of ours in that repository and sends the assistant back to move it out. |
 | `project-os/guards/Reply-format-check.mjs` | The reply check when a turn ends: reads the reply against the reply rules a script can test, and corrects the next reply when one was broken. |
 | `project-os/Check-command.json` | The quick check that runs by itself, one command, set at install. |
 

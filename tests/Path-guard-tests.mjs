@@ -2036,6 +2036,87 @@ console.log('path-guard: the client\'s folder in an external project');
       t('a client\'s folder one level down is found', at(nested, write(`${nested}/clients/acme-app/CLAUDE.md`)), true);
       t('and its code is written as before', at(nested, write(`${nested}/clients/acme-app/src/new.js`)), false);
     }
+    // An independent review, the same day: ordinary spellings that landed a
+    // file of ours all the same, each seen live.
+    {
+      const own = project({ tracked: { 'src/app.js': 'x\n', 'docs/readme.md': 'x\n' } });
+      const stage = path.join(own, '.tmp', 'stage');
+      fs.mkdirSync(stage, { recursive: true });
+      fs.writeFileSync(path.join(stage, '.mcp.json'), '{}');
+      fs.writeFileSync(path.join(stage, 'logo.png'), 'x');
+      const no = (name, payload) => t(`[R16] ${name}`, at(own, payload), true);
+      const yes = (name, payload) => t(`[R16] ${name}`, at(own, payload), false);
+      no('a write in round brackets', bash('(touch acme-app/CLAUDE.md)'));
+      no('a copy in round brackets', bash('(cp CLAUDE.md acme-app)'));
+      no('a folder made in round brackets after a cd', bash('(cd acme-app && mkdir .claude)'));
+      no('PowerShell in round brackets', ps('(New-Item acme-app\\CLAUDE.md)'));
+      no('a loop over names, copied', bash('for f in notes.txt CLAUDE.md; do cp "$f" acme-app/; done'));
+      no('a loop over names, redirected into', bash('for f in CLAUDE.md; do echo x > "acme-app/$f"; done'));
+      no('a loop over folder names', bash('for d in .claude project-os; do mkdir -p "acme-app/${d}"; done'));
+      no('a loop over the client\'s folder', bash('for d in acme-app; do touch "$d/CLAUDE.md"; done'));
+      yes('a loop over plain names', bash('for f in a.png b.png; do cp "$f" acme-app/src/; done'));
+      yes('a loop that renames the client\'s pictures', bash('cd acme-app && for f in *.jpeg; do mv "$f" "${f%.jpeg}.jpg"; done'));
+      no('a wildcard for the client\'s folder', bash('cp CLAUDE.md acme-ap*/'));
+      no('a cd by wildcard', bash('cd acme-ap* && touch CLAUDE.md'));
+      no('a folder made by the same command', bash('mkdir acme-app/new && cp CLAUDE.md acme-app/new'));
+      no('and one named first, not there yet', bash('cp -t acme-app/new CLAUDE.md'));
+      no('robocopy into a folder not there yet', ps('robocopy .tmp\\stage acme-app\\vendor .mcp.json'));
+      no('robocopy of a whole folder, the same', ps('robocopy .tmp\\stage acme-app\\vendor /E'));
+      no('xcopy /I, the same', ps('xcopy .tmp\\stage acme-app\\v4 /E /I'));
+      no('scp into the folder', bash('scp CLAUDE.md acme-app/'));
+      no('rsync of a folder\'s content', bash('rsync -a .tmp/stage/ acme-app/'));
+      no('a folder\'s content by a closing ..', bash('cp -r .tmp/stage/sub/.. acme-app/'));
+      no('a closing dot, which Windows drops', ps('Set-Content acme-app\\CLAUDE.md. x'));
+      no('a folder with one', ps('New-Item -ItemType Directory acme-app\\.claude.'));
+      no('the client\'s folder with one', ps('Set-Content acme-app.\\CLAUDE.md x'));
+      no('New-Item with the name apart', ps('New-Item -Path acme-app -Name CLAUDE.md -ItemType File -Value x'));
+      no('and by its short name', ps('ni acme-app -Name .mcp.json'));
+      yes('New-Item of a client\'s file with the name apart', ps('New-Item -Path acme-app -Name index.js -ItemType File'));
+      no('a scratch file with the shell in the client\'s folder', bash('cd acme-app && echo x > .tmp/x'));
+      if (process.platform === 'win32') {
+        const msys = `/${own[0].toLowerCase()}${own.slice(2)}`;
+        no('the Git Bash spelling of the folder, with no closing slash', bash(`cp CLAUDE.md "${msys}/acme-app"`));
+      }
+      // A wildcard carries only what it matches.
+      yes('a wildcard over pictures', bash('cp *.png acme-app/src/'));
+      yes('and in PowerShell', ps('Copy-Item *.png acme-app\\src'));
+      yes('a wildcard bash gives no dotted name', bash('cp .tmp/stage/*.json acme-app/docs/'));
+      no('the same one in PowerShell, which does', ps('Copy-Item .tmp\\stage\\*.json acme-app\\docs'));
+      yes('installed packages are never committed', bash('mkdir -p acme-app/node_modules/pkg/.claude'));
+      // Moving away what keeps the rule on.
+      no('the setting moved away', bash('mv project-os/Code-folder.json .tmp/'));
+      no('the setting renamed', ps('Rename-Item project-os\\Code-folder.json cf.bak'));
+      no('the kit\'s folder moved away', bash('mv project-os .tmp/po'));
+      no('the client\'s .git moved away', bash('mv acme-app/.git .tmp/g'));
+      no('the client\'s folder moved away', ps('Move-Item acme-app x'));
+      yes('a stray file of ours moved out of the client\'s folder', bash('mv acme-app/CLAUDE.md .tmp/'));
+      yes('a client\'s folder moved within theirs', bash('mv acme-app/docs acme-app/notes'));
+      t('[R16] on the owner\'s word the setting moves', at(own, bash('mv project-os/Code-folder.json .tmp/'), withWord), false);
+      // A placeholder in the kit's copy of the rules opens nothing.
+      fs.writeFileSync(path.join(own, 'CLAUDE-kit.md'), '{{PROJECT_NAME}}\n');
+      no('the setting is not opened by a file anyone can write', write(`${own}/project-os/Code-folder.json`));
+      // What is staged is not yet the client's.
+      fs.writeFileSync(path.join(own, 'acme-app', 'CLAUDE.md'), 'x\n');
+      git(path.join(own, 'acme-app'), 'add', '-A');
+      no('a name only staged is still ours', write(`${own}/acme-app/CLAUDE.md`));
+      const why = verdict(at(own, bash('node -e "require(\'fs\').writeFileSync(\'acme-app/.mcp.json\',\'x\')"')));
+      checks += 1;
+      if (!why || !why.includes("the client's folder:")) { failures += 1; console.error(`  FAIL [R16] a script's refusal names the client's folder, got ${why}`); }
+    }
+    {
+      // An empty .git folder makes no folder the client's, so naming one
+      // unlocks no rule file in it.
+      const mcp = project({ setting: { folder: 'mcp' }, repo: false, folder: 'mcp', tracked: { 'Figma/x.md': 'x\n' } });
+      fs.mkdirSync(path.join(mcp, 'mcp', '.git'));
+      t('[R16] an empty .git folder unlocks no rule file', at(mcp, write(`${mcp}/mcp/Figma/Figma_MCP_Rules.md`)), true);
+      // Git is asked once per run, whatever the count of names: asked once a
+      // word, this ran past the plugin's time limit and nothing was refused.
+      const theirs = project({ tracked: { '.claude/commands/go.md': 'go\n' } });
+      const started = Date.now();
+      t('[R16] a long list of names the client carries, then one outside, is refused', at(theirs, bash(`touch acme-app/.claude/n{1..900}.md ${OUT}/x.txt`)), true);
+      checks += 1;
+      if (Date.now() - started > 5000) { failures += 1; console.error(`  FAIL [R16] and in time: took ${Date.now() - started} ms`); }
+    }
     // Run as a real process, and from a session opened on the client's folder.
     hook('run as a process, a file of ours into the client\'s folder exits 2 and says where it goes', JSON.stringify(at(root, write(`${root}/acme-app/CLAUDE.md`))), 2, 'live in the project folder above it');
     hook('run as a process, the client\'s code exits 0', JSON.stringify(at(root, write(`${root}/acme-app/src/new.js`))), 0);
