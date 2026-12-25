@@ -141,7 +141,7 @@ Say the word and I will lock it in.
 ### 4 · Paragraph spacing
 
 Leave a blank line above every paragraph.
-A gap inside a section, under the headline and between blocks, is a `&nbsp;` line, never a divider.
+That blank line is the only gap inside a section, never a divider.
 
 ~~~
 The rename tool is live.
@@ -239,7 +239,7 @@ Renaming is safe.
 
 In a list of findings, never pack a point into a paragraph.
 Give EVERY point, numbered or not, a **bold** headline with `----` above it.
-Under it, in full and never trimmed: `Problem:`, `Proposal:`,
+Under it, in full and never trimmed: `Finding:`, `Proposal:`,
 `Your workflow:`, each label alone on its line, one sentence per line below.
 `Proposal:` says what to do and how it plays out, together.
 Same-topic points number the headline (`1 ·`), never a Markdown `1.` item.
@@ -252,7 +252,7 @@ The install's two messages keep the one-line Problems shape `Installation.md` gi
 ----
 **1 · Status column is ambiguous**
 
-Problem:
+Finding:
 The column shows the group's status, not the item's.
 
 Proposal:
@@ -265,7 +265,7 @@ No change for you.
 ----
 **2 · Progress reads as text only**
 
-Problem:
+Finding:
 done / total is a bare number.
 
 Proposal:

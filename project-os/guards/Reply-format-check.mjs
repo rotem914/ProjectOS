@@ -160,7 +160,7 @@ export function readReplyRules(text) {
   const lift = liftAt < 0 ? '' : ruleOne.slice(liftAt).split(/\.(?=\s|$)/)[0];
   const liftLines = /(\d+)\s+prose lines/i.exec(lift);
   // The labels of a stacked point, as rule 10 names them in backticks
-  // (`Problem:`, `Proposal:`); its first two mark a findings list.
+  // (`Finding:`, `Proposal:`); its first two mark a findings list.
   const point = find(text, /\*\*bold\*\* headline with `-{3,}` above it/);
   const ruleTen = point ? text.slice(point.match.index).split(/\n#{2,4}\s/)[0] : '';
   const named = backticked(ruleTen).filter((label) => /^[^`\n]{1,30}:$/.test(label));
@@ -492,7 +492,7 @@ export const headingsWithoutDivider = ({ lines, skipped }) =>
     .map(({ t }) => t);
 
 // A point of a stacked list is known without guessing: its bold headline is
-// numbered (`1 \u00b7`), or a `Problem:` or `Proposal:` label follows it
+// numbered (`1 \u00b7`), or a `Finding:` or `Proposal:` label follows it
 // before the next point. A bold status header (`**Done**`) is neither and
 // takes no divider. A bold label ends on its colon, so it is never a
 // headline, and a line holding two bold spans is prose.

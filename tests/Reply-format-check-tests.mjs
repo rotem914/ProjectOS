@@ -169,16 +169,16 @@ test('rule 10: a numbered bold point with ---- above, or ---- and a blank line -
   assert.equal(flags('The plan is set.\n\n----\n\n**1 \u00b7 A strip under every slider**\n\nIt moves.', 'Rule 10 ('), false);
 });
 
-test('rule 10: an unnumbered bold headline that a Problem label follows -> note', () => {
+test('rule 10: an unnumbered bold headline that a Finding label follows -> note', () => {
   assert.equal(
-    flags('One finding.\n\n**Status column is ambiguous**\n\nProblem:\nIt reads two ways.\n\nProposal:\nPick one.', 'Rule 10 ('),
+    flags('One finding.\n\n**Status column is ambiguous**\n\nFinding:\nIt reads two ways.\n\nProposal:\nPick one.', 'Rule 10 ('),
     true,
   );
 });
 
 test('rule 10: bold labels inside a point are not headlines -> clean', () => {
   assert.equal(
-    flags('----\n**Status column is ambiguous**\n\n&nbsp;\n\n**Problem:**\nIt reads two ways.\n\n&nbsp;\n\n**Proposal:**\nPick one.', 'Rule 10 ('),
+    flags('----\n**Status column is ambiguous**\n\n**Finding:**\nIt reads two ways.\n\n**Proposal:**\nPick one.', 'Rule 10 ('),
     false,
   );
 });
@@ -241,7 +241,7 @@ test('rule 1: a full report lifts the ceiling to the rule\'s sixteen lines, neve
 
 test('rule 1: a findings list, plain or bold labels, has no line ceiling', () => {
   const item = (i, bold) =>
-    `----\n**${i} \u00b7 Item ${i}**\n\n${bold ? '**Problem:**' : 'Problem:'}\nIt breaks.\n\n${bold ? '**Proposal:**' : 'Proposal:'}\nFix it.\nIt works.`;
+    `----\n**${i} \u00b7 Item ${i}**\n\n${bold ? '**Finding:**' : 'Finding:'}\nIt breaks.\n\n${bold ? '**Proposal:**' : 'Proposal:'}\nFix it.\nIt works.`;
 
   assert.equal(flags([1, 2, 3].map((i) => item(i, false)).join('\n\n'), 'Rule 1 (cut hard)'), false);
   assert.equal(flags([1, 2, 3].map((i) => item(i, true)).join('\n\n'), 'Rule 1 (cut hard)'), false);
@@ -506,14 +506,14 @@ test('rule 12: a fence of several lines is code or a file, not addresses', () =>
 });
 
 test('rule 8: a findings list\'s proposals are not asks to the owner', () => {
-  const point = (i, fix) => `----\n**${i} \u00b7 Point ${i}**\n\nProblem:\nIt reads two ways.\n\nProposal:\n${fix}`;
+  const point = (i, fix) => `----\n**${i} \u00b7 Point ${i}**\n\nFinding:\nIt reads two ways.\n\nProposal:\n${fix}`;
   const reply = `----\n# Review findings\n\n${point(1, 'Pick one meaning and label it.')}\n\n${point(2, 'Choose one name for both screens.')}`;
 
   assert.equal(flags(reply, 'Rule 8 ('), false);
 });
 
 test('a project that renamed rule 10\'s labels has its findings lists read by its own labels', () => {
-  const main = filled(kitRules('Conversations.md')).replace('`Problem:`, `Proposal:`', '`Issue:`, `Fix:`');
+  const main = filled(kitRules('Conversations.md')).replace('`Finding:`, `Proposal:`', '`Issue:`, `Fix:`');
   const root = project({ main });
   const item = (i) => `----\n**${i} \u00b7 Item ${i}**\n\nIssue:\nIt breaks.\n\nFix:\nPick the other one.\nIt works.`;
   const list = [1, 2, 3].map(item).join('\n\n');

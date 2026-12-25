@@ -38,7 +38,7 @@ Push to live, the guard now asks even you for ID 🔒
 
 ### 22 · Labels in a stacked point
 
-Inside a stacked point (rule 10), each label is bold, with a gap line above it (rule 4).
+Inside a stacked point (rule 10), each label is bold, with a blank line above it (rule 4).
 
 ### 23 · A figure the owner must define is asked in the owner's words
 
@@ -83,7 +83,7 @@ Each finding is named plainly, without drama, with its cause or its cost when th
 Each comes with a practical next step: a fix, an improvement or an experiment.
 An open problem is the next thing to learn or build, never a reason to expect less.
 A good finding gets no reflexive caveat.
-In a findings list this is the Problem and the Proposal of each point (rule 10).
+In a findings list this is the Finding and the Proposal of each point (rule 10).
 
 ~~~
 Never:
@@ -104,11 +104,11 @@ Rule 20 holds: no headline and no divider above them, rule 8 aside.
 
 ### 28 · The first label names the point
 
-`Problem:` opens a point only when something is broken, wrong or at risk.
+`Finding:` opens a point only when something is broken, wrong or at risk.
 A need, a goal or a piece not built yet is never a problem.
 `Status:` opens a point that says where a piece of work stands.
 `Decision:` opens a point that waits on the owner's call, and names that call.
-A plan's points open on `Decision:`, never on `Problem:`, whatever rule 10 lists.
+A plan's points open on `Decision:`, never on `Finding:`, whatever rule 10 lists.
 `Proposal:` and `Your workflow:` follow as before.
 
 ### 29 · An address gets an open line
