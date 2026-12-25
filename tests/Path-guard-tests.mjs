@@ -1829,6 +1829,72 @@ console.log('path-guard: rule files change only on the owner\'s word');
   t('an inline script that names a rule doc in a sentence', in_(bash(`node -e "console.log('see project-os/QA.md for the list')"`), without), false);
   t('an inline script writing a record that names a rule doc', in_(bash(`node -e "require('fs').appendFileSync('project-os/History.md', 'edited QA.md')"`), without), false);
   t('the same writing script with the word passes', in_(bash(`python -c "open('project-os/QA.md','w').write('x')"`), withWord), false);
+  // [R17] Ordinary ways past the lock, closed on the owner's word
+  // (2026-12-25): round brackets, a copy that names only the folder, and a
+  // rule file taken away.
+  {
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'projectos-lock-'));
+    const root = proj.replace(/\\/g, '/');
+    for (const dir of ['project-os/guards', '.tmp/new', 'plans', 'mcp/Figma']) fs.mkdirSync(path.join(proj, dir), { recursive: true });
+    for (const [rel, text] of [
+      ['CLAUDE.md', '# Northwind\n'], ['project-os/Workflow.md', '# W\n'], ['project-os/QA.md', '# Q\n'], ['project-os/History.md', '# H\n'],
+      ['project-os/guards/Path-guard.mjs', '//\n'], ['mcp/Figma/Figma_MCP_Rules.md', '# F\n'], ['plans/Plan.md', 'x\n'],
+      ['.tmp/new/Workflow.md', '# new\n'], ['.tmp/new/notes.txt', 'x\n'], ['.tmp/new/Hooks.md', '# {{PROJECT_NAME}}\n'],
+    ]) fs.writeFileSync(path.join(proj, rel), text);
+    const here = (payload, said = without) => ({ ...payload, cwd: root, transcript_path: said });
+    const no = (name, payload) => {
+      t(`[R17] ${name}`, here(payload), true);
+      t(`[R17] ${name}, with the word`, here(payload, withWord), false);
+    };
+    const yes = (name, payload) => t(`[R17] ${name}`, here(payload), false);
+    no('a rule doc touched in round brackets', bash('(touch project-os/Workflow.md)'));
+    no('and after a cd in them', bash('(cd project-os && touch QA.md)'));
+    no('in PowerShell', ps('(Set-Content -Path project-os\\QA.md x)'));
+    no('a copy that names only the folder', bash('cp .tmp/new/Workflow.md project-os/'));
+    no('with no closing slash', bash('cp .tmp/new/Workflow.md project-os'));
+    no('by a wildcard', bash('cp .tmp/new/*.md project-os/'));
+    no('a whole folder\'s content', bash('cp -r .tmp/new/. project-os/'));
+    no('in PowerShell, by the folder', ps('Copy-Item .tmp\\new\\Workflow.md project-os'));
+    no('a loop of copies', bash('for f in Workflow.md; do cp ".tmp/new/$f" project-os/; done'));
+    no('a rule doc moved away', bash('mv project-os/Workflow.md .tmp/'));
+    no('by a wildcard', bash('mv project-os/*.md .tmp/'));
+    no('the folder of them moved away', bash('mv project-os .tmp/po'));
+    no('the guards moved away', ps('Move-Item project-os\\guards .tmp'));
+    no('a rule doc renamed', ps('Rename-Item project-os\\QA.md QA.old'));
+    no('taken by git mv', bash('git mv project-os/QA.md plans/QA.md'));
+    no('taken by git rm', bash('git rm project-os/QA.md'));
+    yes('a record copied by the folder', bash('cp .tmp/new/notes.txt project-os/'));
+    yes('a rule file copied out to scratch', bash('cp mcp/Figma/Figma_MCP_Rules.md .tmp/'));
+    yes('and moved about within scratch', bash('mv .tmp/new/Workflow.md .tmp/'));
+    yes('a record moved', bash('mv project-os/History.md .tmp/'));
+    yes('a folder given a name like the kit\'s', ps('Rename-Item notes project-os'));
+    yes('the kit\'s template arriving with its placeholders', bash('cp .tmp/new/Hooks.md project-os/'));
+    yes('git rm that only lists', bash('git rm --dry-run project-os/QA.md'));
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+  // [R17] PowerShell runs a command wherever `$( )`, `@( )` or `( )` stands,
+  // and has a second spelling for a path on disk.
+  {
+    const far = 'C:\\Users\\User\\x.txt';
+    const no = (name, command) => t(`[R17] ${name}`, ps(command), true);
+    const yes = (name, command) => t(`[R17] ${name}`, ps(command), false);
+    no('a write in $( )', `$(Set-Content ${far} x)`);
+    no('in @( )', `@(Set-Content ${far} x)`);
+    no('in an argument\'s ( )', `Write-Host (Set-Content ${far} x)`);
+    no('in a double-quoted string', `Write-Host "made $(Set-Content ${far} x)"`);
+    no('in one inside the other', `$y = @(1; $(Remove-Item ${far}))`);
+    no('in a here-string that expands', `$t = @"\nmade $(Set-Content ${far} x)\n"@\nWrite-Host $t`);
+    no('two commands in one', `$(Get-Date; Set-Content ${far} x)`);
+    no('a provider path outside', `Set-Content -LiteralPath 'FileSystem::${far}' -Value x`);
+    no('its long name', `Set-Content 'Microsoft.PowerShell.Core\\FileSystem::${far}' x`);
+    yes('a provider path inside', `Set-Content -LiteralPath 'FileSystem::${ROOT}/.tmp/x.txt' -Value x`);
+    yes('a write inside, in $( )', '$(Set-Content .tmp/x.txt x)');
+    yes('a single-quoted string is text', `Write-Host 'run $(Set-Content ${far} x)'`);
+    yes('a here-string that does not expand is text', `$t = @'\nrun $(Set-Content ${far} x)\n'@\nWrite-Host $t`);
+    yes('an escaped one is text', `Write-Host "run \`$(Set-Content ${far} x)"`);
+    yes('a read outside', `$n = (Get-Item ${far}).Length; "size $((Get-Item ${far}).Length)"`);
+    yes('a method\'s arguments', `$s = 'a'.Replace('a','b'); Set-Content .tmp/x.txt ($s.Trim())`);
+  }
   // A rule file that still holds a setup placeholder is not yet a rule: the
   // install fills it without the word, and the lock closes when the last
   // placeholder goes (2026-10-16, after an install's fill step was refused).

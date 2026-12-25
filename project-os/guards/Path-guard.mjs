@@ -44,6 +44,13 @@
 // pipeline, and the files `find` hands to `-exec`; git changing a repository
 // in another folder; and sed's `-e` value as its script, never a file.
 //
+// Read as well (older holes a review found, closed on the owner's word,
+// 2026-12-25): the last word of a command in round brackets, without the
+// bracket that closes them; the commands inside a PowerShell `$( )`, `@( )`
+// or `( )`, in a double-quoted string or a here-string too; a `FileSystem::`
+// path; a rule file copied by naming its folder alone, moved away, or taken
+// by `git mv` or `git rm`.
+//
 // The client's folder (2026-12-25). In an external project the code is a
 // client's repository in a folder inside the owner's project folder, named by
 // project-os/Code-folder.json. There the assistant writes code and nothing of
@@ -234,7 +241,8 @@ function hereStringOpener(line, i) {
  */
 function hereString(hs) {
   const body = hs.lines.join('\n');
-  return { body, placeholder: `'${body.replace(/'/g, "''")}'` };
+  // A body opened with `@"` runs the `$( )` in it.
+  return { body, placeholder: `'${body.replace(/'/g, "''")}'`, expands: hs.close === '"@' };
 }
 
 /**
@@ -1046,7 +1054,9 @@ function resolveStatic(target, root) {
   // `-Path (Join-Path $env:USERPROFILE x)` used to read as a file called
   // "(Join-Path" inside the project (review 2026-09-28).
   if (/[$`\u0000]|%[^%\s]*%|^~|\$\(|\{\{|^@?\(/.test(target)) return { dynamic: true };
-  let raw = norm(target);
+  // PowerShell's own spelling of a path on disk names its provider first:
+  // `FileSystem::C:\x`. Read as it stands, it was a name inside the project.
+  let raw = norm(target).replace(/^(["']?)(?:microsoft\.powershell\.core\/)?filesystem::/i, '$1');
 
   // `C:file` is relative to that DRIVE's current directory, which is per-process
   // state this guard cannot see. Unprovable by construction.
@@ -1175,6 +1185,8 @@ const CLIENT_GIT_MS = 5000;
 // The client's folder of the project this run judges, or null: set once per
 // verdict, from the root as the session spelled it.
 let CODE_FOLDER = null;
+// The project itself, { full, key }, set once per verdict like the one above.
+let PROJECT = null;
 // The names of ours the client's last commit carries, read at most once per
 // run: asked once per word, a long brace list ran past the plugin's time
 // limit, and a guard that runs out of time lets the whole call through.
@@ -1255,7 +1267,7 @@ function codeFolderOf(root) {
   } catch {
     return null;
   }
-  return { full, key: norm(full).toLowerCase(), root: norm(String(root)).toLowerCase(), rootFull: String(root) };
+  return { full, key: norm(full).toLowerCase() };
 }
 
 /** Whether the client's last commit carries `ours`, a name as ourPart gives it. */
@@ -1311,26 +1323,48 @@ function clientFolderReason(full, what) {
 }
 
 /**
- * Why moving `sources` away is refused, or null. A write into the client's
- * folder is refused only while the setting names that folder and the folder
- * is a repository, so moving either one away, for a moment, switches the rule
- * off (review 2026-12-25, run live). Elsewhere a move's source is not judged.
+ * Why taking `sources` away is refused, or null. A move's source is otherwise
+ * not judged, but two kinds of file are gone from their place as surely as by
+ * a delete, which is refused:
+ *  - a rule file, or a folder of them (closed on the owner's word,
+ *    2026-12-25: `mv project-os/Workflow.md .tmp/` passed while `rm` did not);
+ *  - in an external project, what keeps the client's folder clean: the
+ *    setting, that folder, its .git. Moved away for a moment, they switched
+ *    the rule off (review 2026-12-25, run live).
  */
-function switchReason(sources, what, base) {
-  if (!CODE_FOLDER) return null;
-  const kit = `${CODE_FOLDER.root}/project-os`;
-  const held = [`${kit}/code-folder.json`, CODE_FOLDER.key, `${CODE_FOLDER.key}/.git`];
-  for (const source of sources) {
-    const from = resolveStatic(String(source ?? ''), base.toLowerCase());
-    if (from.dynamic || !from.full) continue;
-    const full = from.full.split('/').map(plainPart).join('/');
-    const hit = held.find((one) => one === full || one.startsWith(`${full}/`));
-    if (hit && ownerSaidUpdateRule() === false) {
-      return `the client's folder: ${what} moves "${String(source)}" away, and it is part of what keeps ProjectOS's and Claude's own files out of the client's repository`;
+function takenAwayReason(sources, what, base) {
+  const kit = `${PROJECT.key}/project-os`;
+  const held = CODE_FOLDER ? [`${kit}/code-folder.json`, CODE_FOLDER.key, `${CODE_FOLDER.key}/.git`] : [];
+  for (const source of sources.flatMap(loopSpellings)) {
+    for (const full of sourcePaths(source, base)) {
+      const hit = held.find((one) => one === full || one.startsWith(`${full}/`));
+      if (hit && ownerSaidUpdateRule() === false) {
+        return `the client's folder: ${what} moves "${String(source)}" away, and it is part of what keeps ProjectOS's and Claude's own files out of the client's repository`;
+      }
+      const there = onDisk(full);
+      const isRules = full === kit || full === `${kit}/guards`;
+      if (!isRules && !(isRuleFile(full, PROJECT.key) && !isScratch(full))) continue;
+      if (there === null || stillBeingSetUp(there, full) || ownerSaidUpdateRule() !== false) continue;
+      return `a rule file: ${what} takes "${full.slice(PROJECT.key.length + 1)}" away, and the owner's last message does not say Update rule`;
     }
   }
   return null;
 }
+
+/** What one source of a move names, resolved: itself, or what its wildcard matches. */
+function sourcePaths(source, base) {
+  const clean = String(source ?? '').replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '');
+  const from = clean ? resolveStatic(clean, base.toLowerCase()) : { dynamic: true };
+  if (from.dynamic || !from.full) return [];
+  const full = from.full.split('/').map(plainPart).join('/');
+  const name = full.slice(full.lastIndexOf('/') + 1);
+  if (!/[*?[]/.test(name)) return [full];
+  const dir = full.slice(0, full.lastIndexOf('/'));
+  return namesIn(onDisk(dir) ?? '').filter((one) => globMatches(name, one)).map((one) => `${dir}/${one}`);
+}
+
+/** In the project's scratch folder, where a copy of a rule file is no rule. */
+const isScratch = (full) => full.startsWith(`${PROJECT.key}/.tmp/`);
 
 /**
  * A resolved, lower-cased path as the disk spells it, or null when it is not
@@ -1338,10 +1372,9 @@ function switchReason(sources, what, base) {
  * letters apart (Linux) finds nothing under that spelling.
  */
 function onDisk(full) {
-  const rootKey = CODE_FOLDER ? CODE_FOLDER.root : null;
-  if (!rootKey || !inside(full, rootKey)) return fs.existsSync(full) ? full : null;
-  let at = CODE_FOLDER.rootFull;
-  for (const part of full.slice(rootKey.length + 1).split('/').filter(Boolean)) {
+  if (!PROJECT || !inside(full, PROJECT.key)) return fs.existsSync(full) ? full : null;
+  let at = PROJECT.full;
+  for (const part of full.slice(PROJECT.key.length + 1).split('/').filter(Boolean)) {
     const next = path.join(at, part);
     if (fs.existsSync(next)) { at = next; continue; }
     try {
@@ -1364,10 +1397,10 @@ function isFolderOnDisk(p) {
   }
 }
 
-/** The names of ours that folder `dir` holds, lower-cased; none when it cannot be read. */
-function ourNamesIn(dir) {
+/** The names folder `dir` holds, lower-cased; none when it cannot be read. */
+function namesIn(dir) {
   try {
-    return fs.readdirSync(dir).map((name) => name.toLowerCase()).filter((name) => OUR_FOLDERS.has(name) || OUR_FILES.has(name));
+    return dir ? fs.readdirSync(dir).map((name) => name.toLowerCase()) : [];
   } catch {
     return [];
   }
@@ -1379,8 +1412,14 @@ function ourNamesIn(dir) {
  * CLAUDE.md acme-app/` writes acme-app/CLAUDE.md, and read by its
  * destination alone it is a write to the client's folder itself, which is
  * no name of ours (found by the review of this rule, the day it was
- * written). So when the destination is the client's folder or a folder
- * inside it, every source is read for the name it lands under.
+ * written). `cp .tmp/Workflow.md project-os/` writes a rule file the same
+ * way, and passed the lock on rule files (closed on the owner's word, the
+ * same day). So when the destination is a folder of the project, every source
+ * is read for the name it lands under, and that name is judged as if the
+ * command had spelled it. A copy into .tmp/ is scratch and no rule.
+ *
+ * The kit's own template arriving where no rule file is yet, still holding
+ * its setup placeholders, passes: that is the install's copy.
  *
  * A destination is a folder when it ends in a slash, is a folder on disk, or
  * is not there yet and its name has no ending (`mkdir acme-app/new && cp
@@ -1394,21 +1433,22 @@ function ourNamesIn(dir) {
  * folder copied whole is read by its own name only, and a source built at
  * run time is not read: both are for the check when a turn ends.
  *
- * Runs only for an external project and a destination in the client's
- * folder, so an internal project never reaches the disk here.
  */
 function landingReason(sources, dest, what, base, { contents = false, folder = false, dots = false } = {}) {
-  if (!CODE_FOLDER || !dest) return null;
+  if (!dest) return null;
   for (const spelled of loopSpellings(dest)) {
     const to = resolveStatic(spelled, base.toLowerCase());
-    if (to.dynamic || insideClient(to.full) === null) continue;
+    if (to.dynamic || !to.full) continue;
+    const isClients = insideClient(to.full) !== null;
+    if (!isClients && (!inside(to.full, PROJECT.key) || isScratch(`${to.full}/`))) continue;
     const there = onDisk(to.full.split('/').map(plainPart).join('/'));
     const isFolder = folder || /[\\/]["']?$/.test(spelled) || /[*?[]/.test(spelled)
       || (there ? isFolderOnDisk(there) : !path.basename(to.full).includes('.'));
     if (!isFolder) continue;
     for (const source of sources.flatMap(loopSpellings)) {
-      for (const one of landingNames(source, base, contents, dots)) {
-        const reason = clientFolderReason(`${to.full}/${one}`, what);
+      for (const { name, from } of landingNames(source, base, contents, dots)) {
+        const lands = `${to.full}/${name}`;
+        const reason = isClients ? clientFolderReason(lands, what) : ruleLandingReason(lands, from, what);
         if (reason) return reason;
       }
     }
@@ -1416,18 +1456,33 @@ function landingReason(sources, dest, what, base, { contents = false, folder = f
   return null;
 }
 
-/** The names one source of a copy lands under, lower-cased (see landingReason). */
+/** Why a source landing as the rule file `lands` is refused, or null (see landingReason). */
+function ruleLandingReason(lands, from, what) {
+  if (!isRuleFile(lands, PROJECT.key)) return null;
+  const there = onDisk(lands);
+  const source = from ? onDisk(from) : null;
+  if (there === null && source !== null && stillBeingSetUp(source, from)) return null;
+  return ruleFileReason(lands, PROJECT.key, what, there, PROJECT.full);
+}
+
+/**
+ * What one source of a copy lands under, lower-cased, each with the path it
+ * comes from, resolved, or null where that is not known (see landingReason).
+ */
 function landingNames(source, base, contents, dots) {
   const clean = String(source ?? '').replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '');
   if (!clean) return [];
   const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\')) + 1;
   const name = plainPart(clean.slice(cut).toLowerCase());
   const isPattern = /[*?[]/.test(name);
-  if (!contents && !isPattern && name !== '.' && name !== '..') return name ? [name] : [];
+  const isWhole = contents || isPattern || name === '.' || name === '..';
   const from = resolveStatic(isPattern ? clean.slice(0, cut) || '.' : clean, base.toLowerCase());
-  const names = from.dynamic || !from.full ? [] : ourNamesIn(onDisk(from.full) ?? '');
-  if (!isPattern) return names;
-  return names.filter((one) => (dots || !one.startsWith('.') || name.startsWith('.')) && globMatches(name, one));
+  const at = from.dynamic || !from.full ? null : from.full;
+  if (!isWhole) return name ? [{ name, from: at }] : [];
+  if (at === null) return [];
+  return namesIn(onDisk(at) ?? '')
+    .filter((one) => !isPattern || ((dots || !one.startsWith('.') || name.startsWith('.')) && globMatches(name, one)))
+    .map((one) => ({ name: one, from: `${at}/${one}` }));
 }
 
 // ---------------------------------------------------------------------------
@@ -4317,6 +4372,30 @@ function gitFolderReason(folder, root, what) {
 }
 
 /**
+ * A command's words without the bracket that closes a group opened before
+ * them: `(touch CLAUDE.md)` touches CLAUDE.md, not a file called "CLAUDE.md)"
+ * (closed on the owner's word, 2026-12-25; a redirection's word was already
+ * read this way, see tokenize). A bracket that closes one these words opened
+ * stays, and so does a quoted or an escaped one.
+ */
+function withoutClosers(words) {
+  let open = 0;
+  const out = [];
+  for (const t of words) {
+    if (t.redirect) { out.push(t); continue; }
+    let end = -1;
+    for (let i = 0; i < t.text.length && end < 0; i++) {
+      if (t.lit && t.lit[i]) continue;
+      if (t.text[i] === '(') open++;
+      else if (t.text[i] === ')') { if (open > 0) open--; else end = i; }
+    }
+    if (end < 0) out.push(t);
+    else if (end > 0) out.push({ ...t, text: t.text.slice(0, end), ...(t.lit ? { lit: t.lit.slice(0, end) } : {}) });
+  }
+  return out;
+}
+
+/**
  * Why one command cannot be proven to write only inside the project, or null.
  * `seg` is its segment, whose `prev` is the stage its pipeline feeds it from;
  * null where no pipeline applies (a command run by find -exec).
@@ -4340,7 +4419,7 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
   const pi = programIndex(tokens, shell);
   if (pi < 0) return null;
   const prog = programName(tokens[pi]);
-  let rest = tokens.slice(pi + 1);
+  let rest = withoutClosers(tokens.slice(pi + 1));
 
   // 2. Inline scripts: heuristic, and honest about it. Every script is judged
   //    by where it writes, and is also refused for every absolute path literal
@@ -4445,6 +4524,12 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
         if (r) return r;
       }
     }
+    if (sub === 'mv' || sub === 'rm') {
+      const names = ps.slice(1).map((t) => t.text);
+      const isDry = flags.some((f) => /^(-n|--dry-run|--cached)$/.test(typeof f === 'string' ? f : f.text));
+      const taken = isDry || here === UNKNOWN_DIR ? null : takenAwayReason(sub === 'mv' ? names.slice(0, -1) : names, what, here);
+      if (taken) return taken;
+    }
     if (sub === 'clone' && ps.length >= 2) return checkTarget(ps[2] ? ps[2].text : '.', root, '`git clone`', here);
     if (sub === 'init') return checkTarget(ps[1] ? ps[1].text : '.', root, '`git init`', here);
     if (sub === 'worktree' && ps.length >= 3 && ps[1].text.toLowerCase() === 'add') {
@@ -4530,7 +4615,7 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
       const from = ps[0].text;
       const lands = prog === 'robocopy'
         ? landingReason(ps.length > 2 ? ps.slice(2).map((t) => `${from}/${t.text}`) : [from], ps[1].text, `\`${prog}\``, base, { contents: ps.length <= 2, folder: true, dots: true })
-        : landingReason([from], ps[1].text, `\`${prog}\``, base, { contents: Boolean(CODE_FOLDER) && isFolderOnDisk(spelledPath(from, base)), folder: rest.some((t) => /^\/i$/i.test(t.text)), dots: true });
+        : landingReason([from], ps[1].text, `\`${prog}\``, base, { contents: isFolderOnDisk(spelledPath(from, base)), folder: rest.some((t) => /^\/i$/i.test(t.text)), dots: true });
       if (lands) return lands;
     }
     for (const t of rest) {
@@ -4632,7 +4717,7 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
       // checked a source and `cp -t .tmp <outside file>` refused a copy INTO
       // the project (review 2026-09-25). rsync's -t is --times, not a folder.
       const dirs = prog === 'rsync' ? [] : flagValues(rest, TARGET_DIR_FLAG);
-      const moved = prog === 'mv' ? switchReason((dirs.length > 0 ? ps : ps.slice(0, -1)).map((t) => t.text), '`mv`', base) : null;
+      const moved = prog === 'mv' ? takenAwayReason((dirs.length > 0 ? ps : ps.slice(0, -1)).map((t) => t.text), '`mv`', base) : null;
       if (moved) return moved;
       if (dirs.length > 0) {
         for (const d of dirs) {
@@ -4813,8 +4898,10 @@ function checkSegment(tokens, root, shell, base, depth = 0, seg = null) {
     sawNamedDest = true;
   }
   if (PS_MOVE.has(prog) || PS_RENAME.has(prog)) {
-    const last = sawNamedDest || PS_RENAME.has(prog) ? groups : groups.slice(0, -1);
-    const moved = switchReason([...last.flat().filter((v) => !named.includes(v)), namedSrc].filter(Boolean), what, base);
+    // A rename's second word is the new name, not something it takes away.
+    const words = groups.flat().filter((v) => !named.includes(v) && v !== namedSrc && v !== namedName);
+    const sources = PS_RENAME.has(prog) ? [namedSrc ?? words[0]] : (sawNamedDest ? groups : groups.slice(0, -1)).flat().filter((v) => !named.includes(v));
+    const moved = takenAwayReason(sources.filter(Boolean), what, base);
     if (moved) return moved;
   }
   // `New-Item -Path acme-app -Name CLAUDE.md` splits the path in two.
@@ -4984,6 +5071,45 @@ function substitutions(text) {
       out.push(text.slice(i + 2, j));
       i = j;
     }
+  }
+  return out;
+}
+
+/**
+ * The commands inside `$( )`, `@( )` and `( )` of one PowerShell segment, each
+ * read as a command of its own: only a segment's first program was judged, so
+ * `$(Set-Content C:\x\a.txt y)` wrote outside unread (closed on the owner's
+ * word, 2026-12-25). In a double-quoted string only `$( )` runs, and in a
+ * single-quoted one nothing. The escape character is the backtick. A bracket
+ * glued to a name is a method's or a type's arguments, not a command; what
+ * stands inside it is still looked through. `inText` starts in a string.
+ */
+function psSubstitutions(text, inText = false) {
+  const out = [];
+  let q = inText ? '"' : null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q === "'") { if (ch === "'") q = null; continue; }
+    if (ch === '`') { i++; continue; }
+    if (ch === "'" && !q) { q = "'"; continue; }
+    if (ch === '"' && !inText) { q = q ? null : '"'; continue; }
+    const marked = ch === '$' && text[i + 1] === '(';
+    const grouped = !q && ((ch === '@' && text[i + 1] === '(') || (ch === '(' && !/[\w\])]/.test(text[i - 1] ?? '')));
+    if (!marked && !grouped) continue;
+    const start = ch === '(' ? i : i + 1;
+    let depth = 0;
+    let iq = null;
+    let j = start;
+    for (; j < text.length; j++) {
+      const c = text[j];
+      if (iq) { if (c === '`' && iq === '"') j++; else if (c === iq) iq = null; continue; }
+      if (c === '`') { j++; continue; }
+      if (c === "'" || c === '"') { iq = c; continue; }
+      if (c === '(') depth++;
+      else if (c === ')' && --depth === 0) break;
+    }
+    out.push(text.slice(start + 1, j));
+    i = j;
   }
   return out;
 }
@@ -5393,6 +5519,13 @@ function analyze(command, shell, root, depth = 0, cwd = root) {
       const code = seg.strings.reduce((c, s) => c.split(s.placeholder).join("''"), segment);
       const reason = dotnetWrites(code, root, here);
       if (reason) return reason;
+      // `$( )`, `@( )` and `( )` run their commands wherever they stand, in
+      // a double-quoted string and in a here-string opened with `@"` too.
+      const inners = [...psSubstitutions(code), ...seg.strings.filter((s) => s.expands).flatMap((s) => psSubstitutions(s.body, true))];
+      for (const inner of depth < MAX_DEPTH ? inners : []) {
+        const found = analyze(inner, 'powershell', root, depth + 1, here);
+        if (found) return found;
+      }
     }
     for (const s of runsText && depth < MAX_DEPTH ? seg.strings : []) {
       const inner = analyze(s.body, shell, root, depth + 1, here);
@@ -5504,6 +5637,7 @@ export function verdict(payload) {
   OWNER_WORD_SAID = undefined;
   const root = projectRoot(payload);
   CODE_FOLDER = codeFolderOf(root);
+  PROJECT = { full: root, key: root.toLowerCase() };
   CLIENT_NAMES = null;
 
   if (FILE_TOOLS.has(payload.tool_name)) {
