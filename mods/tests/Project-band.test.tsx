@@ -79,6 +79,8 @@ type World = {
    * a world that holds two repositories. A folder not listed answers `top`.
    */
   tops: Record<string, string | null>
+  /** What differs in the repository at a folder, for a world that holds two. */
+  repos: Record<string, Partial<Pick<World, 'ahead' | 'changed' | 'origin' | 'upstream' | 'broken' | 'silent'>>>
   /** The folder git keeps its own files in, as git names it from `folder`. */
   gitDir: string
   /** The branch checked out; null for a detached HEAD. */
@@ -225,6 +227,7 @@ function worldOf(changes: Partial<World> = {}): World {
     folder: 'D:\\Work\\Site',
     top: 'D:/Work/Site',
     tops: {},
+    repos: {},
     gitDir: '.git',
     branch: 'main',
     upstream: 'origin/main',
@@ -338,6 +341,15 @@ function answer(code: number, out: string, err = '') {
   }
 }
 
+// Where a folder sits under a repository's top, as git names it: empty at
+// the top itself, and for a top git spells by another path (a linked folder).
+function prefixOf(cwd: string, top: string): string {
+  const inner = plain(cwd)
+  const outer = `${plain(top)}/`
+
+  return inner.startsWith(outer) ? `${inner.slice(outer.length)}/` : ''
+}
+
 // Stands in for git: answers each command the way git would in this world.
 async function gitOf(
   world: World,
@@ -350,13 +362,17 @@ async function gitOf(
   const cwd = init?.cwd ?? ''
   const isInPlugin = plain(cwd) === plain(world.plugin.dir)
 
+  const near = Object.entries(world.repos).find(([place]) => plain(place) === plain(cwd))?.[1]
+  // The repository asked about: the world's own, or the one at this folder.
+  const seen: World = { ...world, ...near }
+
   world.git.push({ args: [...args], cwd, env: { ...(init?.env ?? {}) }, timeoutMs: init?.timeoutMs })
 
   if (argv[0] !== 'git') {
     return answer(127, '', 'not git')
   }
 
-  if (world.silent.includes(command)) {
+  if (seen.silent.includes(command)) {
     return {
       deny: `${PLUGIN}: $.process.run(git) aborted: still running after ${init?.timeoutMs ?? 30000}ms`,
     }
@@ -368,7 +384,7 @@ async function gitOf(
     await clock.sleep(wait)
   }
 
-  if (world.broken.includes(command)) {
+  if (seen.broken.includes(command)) {
     return answer(128, '', `fatal: ${command} could not be read`)
   }
 
@@ -380,14 +396,17 @@ async function gitOf(
 
         return top === null
           ? answer(128, '', 'fatal: not a git repository (or any of the parent directories): .git')
-          : answer(0, `${top}\n${world.gitDir}\n`)
+          : answer(
+              0,
+              `${top}\n${world.gitDir}\n${args.includes('--show-prefix') ? `${prefixOf(cwd, top)}\n` : ''}`,
+            )
       }
 
       return answer(0, `${isInPlugin ? world.plugin.head : '1'.repeat(40)}\n`)
     case 'symbolic-ref':
       return world.branch === null ? answer(1, '') : answer(0, `${world.branch}\n`)
     case 'for-each-ref':
-      return answer(0, `${branchLine(world)}\n`)
+      return answer(0, `${branchLine(seen)}\n`)
     case 'config':
       // The last line is Claude Code's own: it switches hooks off for the
       // git a plugin runs, with a setting given on the command line.
@@ -396,7 +415,7 @@ async function gitOf(
         `${world.hooksPath === null ? '' : `local\t${world.hooksPath}\n`}command\t\\\\.\\NUL\n`,
       )
     case 'status': {
-      const status = answer(0, statusText(world))
+      const status = answer(0, statusText(seen))
 
       return { value: { ...status.value, isStdoutTruncated: world.isStatusCut } }
     }
@@ -410,9 +429,9 @@ async function gitOf(
       }
 
       // The project's own origin: where the band reads the project's name.
-      return world.origin === null
+      return seen.origin === null
         ? answer(2, '', "error: No such remote 'origin'")
-        : answer(0, `${world.origin}\n`)
+        : answer(0, `${seen.origin}\n`)
     case 'ls-remote':
       return answer(0, `${world.plugin.onlineHead}\trefs/heads/main\n`)
     case 'merge-base':
@@ -431,7 +450,11 @@ async function gitOf(
       }
 
       if (world.push.code === 0) {
-        world.ahead = 0
+        if (near === undefined) {
+          world.ahead = 0
+        } else {
+          near.ahead = 0
+        }
       }
 
       return answer(world.push.code, '', world.push.err)
@@ -954,11 +977,13 @@ describe('an external project', () => {
       folder: 'D:\\Work\\Acme',
       top: OWNER,
       tops: { [CLIENT]: CLIENT },
+      // His own records repository: other counts and another name.
+      repos: { [OWNER]: { ahead: 5, changed: 7, origin: 'https://github.com/example/acme-records.git' } },
       files: {
         [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS,
         [SETTING]: JSON.stringify({ folder: 'acme-app' }),
       },
-      present: [`${OWNER}/project-os/Hooks-settings.json`],
+      present: [`${OWNER}/project-os/Hooks-settings.json`, `${CLIENT}/.git`],
       ...changes,
     })
 
@@ -1028,9 +1053,162 @@ describe('an external project', () => {
     await ui.unmount()
   })
 
+  // A press on Push once read and pushed the owner's records and left the
+  // client's commits waiting (review 2026-12-25).
+  onEachSurface('a press on Push sends the client\'s commits, never the owner\'s', async ($, on, surface) => {
+    const kit = external(on, { ahead: 2 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await wordsOn(ui)).toContain('site-web')
+    await ui.press({ key: 'push' })
+    expect(await buttonsOn(ui)).toContain('Approve')
+    await answerYes(kit, ui, 'confirm-push')
+    await kit.clock.settle()
+    expect(places(kit, 'push')).toEqual([plain(CLIENT)])
+    expect(kit.world.toasts).toEqual(['Pushed 2 commits'])
+    expect(kit.world.repos[OWNER]?.ahead).toBe(5)
+    await ui.unmount()
+  })
+
+  for (const [what, changes] of [
+    ['all online', { repos: { [OWNER]: { ahead: 0 } } }],
+    ['never put online', { repos: { [OWNER]: { upstream: null } } }],
+    ['no repository at all', { top: null }],
+  ] as const) {
+    onEachSurface(`with the owner's own folder ${what}, the row and its Push still work`, async ($, on, surface) => {
+      const kit = external(on, { ahead: 2, changed: 1, ...changes })
+
+      await start($, kit)
+
+      const ui = await bandOn($, surface)
+
+      expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 1', 'Push \u00b7 2', '\u22ee'])
+      await ui.press({ key: 'push' })
+      await answerYes(kit, ui, 'confirm-push')
+      await kit.clock.settle()
+      expect(kit.world.toasts).toEqual(['Pushed 2 commits'])
+      expect(await buttonsOn(ui)).toContain('Go commit \u00b7 1')
+      await ui.unmount()
+    })
+  }
+
+  for (const [what, folder] of [
+    ['on the client\'s folder itself', 'D:\\Work\\Acme\\acme-app'],
+    ['deeper in the client\'s folder', 'D:\\Work\\Acme\\acme-app\\src'],
+    ['in the owner\'s plans', 'D:\\Work\\Acme\\plans'],
+  ] as const) {
+    onEachSurface(`a session opened ${what} has the whole row`, async ($, on, surface) => {
+      // Neither the owner's folder nor what holds it is a repository.
+      const kit = external(on, { folder, top: null, changed: 1, ahead: 2 })
+
+      await start($, kit)
+
+      const ui = await bandOn($, surface)
+
+      expect(await wordsOn(ui)).toContain('site-web')
+      expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 1', 'Push \u00b7 2', '\u22ee'])
+      await ui.unmount()
+    })
+  }
+
+  // One look that failed used to turn the row into the owner's records: his
+  // name, his count, his Push.
+  onEachSurface('when git fails once in the client\'s folder the row keeps what it shows', async ($, on, surface) => {
+    const kit = external(on, { changed: 3, ahead: 2 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+    const words = await wordsOn(ui)
+    const buttons = await buttonsOn(ui)
+
+    kit.world.repos[CLIENT] = { broken: ['rev-parse'] }
+    await endTurn($, kit)
+    expect(await wordsOn(ui)).toBe(words)
+    expect(await buttonsOn(ui)).toEqual(buttons)
+
+    // A press meanwhile pushes nothing, and says it could not read.
+    await ui.press({ key: 'push' })
+    expect(kit.world.toasts).toEqual(['Could not read what is waiting to be pushed. Try again in a moment.'])
+    expect(await buttonsOn(ui)).toEqual(buttons)
+    expect(gitRuns(kit.world, 'push')).toHaveLength(0)
+
+    delete kit.world.repos[CLIENT]
+    await endTurn($, kit)
+    expect(await buttonsOn(ui)).toEqual(buttons)
+    await ui.unmount()
+  })
+
+  onEachSurface('when git never answers there the row is the client\'s folder\'s name, alone', async ($, on, surface) => {
+    const kit = external(on, { repos: { [CLIENT]: { silent: ['rev-parse'] } }, changed: 3 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await wordsOn(ui)).toBe('acme-app')
+    expect(await buttonsOn(ui)).toEqual([])
+    await ui.unmount()
+  })
+
+  test('a client\'s folder that is a link is followed to its repository', async ($, on) => {
+    const kit = external(on, { tops: { [CLIENT]: 'E:/Clones/acme-app' }, changed: 1 })
+
+    await start($, kit)
+    expect(places(kit, 'status')).toEqual([plain('E:/Clones/acme-app')])
+  })
+
+  onEachSurface('a press on the heavy words lists again in the owner\'s folder', async ($, on, surface) => {
+    const kit = external(on, {
+      files: {
+        [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS,
+        [SETTING]: JSON.stringify({ folder: 'acme-app' }),
+        [`${OWNER}/project-os/Find-heavy-files.mjs`]: '',
+      },
+      heavyOut: '   12.00 GB  leftover    old-render.mov',
+    })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    await ui.press({ key: 'more' })
+    await ui.press({ key: 'heavy' })
+    await kit.clock.settle()
+    expect(kit.world.nodeRuns.map(plain)).toEqual([plain(OWNER), plain(OWNER)])
+    await ui.unmount()
+  })
+
+  test('the backup, the kit\'s commit and the local address are read in the owner\'s folder', async ($, on) => {
+    const kit = external(on, {
+      folder: 'D:\\Work\\Acme\\plans',
+      files: {
+        [`${OWNER}/CLAUDE.md`]: `${KIT_HEADINGS}\nLocal app URL: \`http://localhost:4321\``,
+        [SETTING]: JSON.stringify({ folder: 'acme-app' }),
+        // The kit commit the plugin's copy knows as the newest: no update waits.
+        [`${OWNER}/project-os/Kit-version.json`]: JSON.stringify({ commit: LOCAL_HEAD }),
+      },
+      backups: [{ name: 'Acme_2026-08-01_10-00.zip', daysOld: 60 }],
+    })
+
+    kit.world.plugin.onlineHead = LOCAL_HEAD
+    await start($, kit)
+    expect([...new Set(kit.world.listed.map(plain))]).toEqual([plain(`${OWNER}/backups`)])
+    expect(kit.world.fetched).toContain('http://localhost:4321')
+
+    const ui = await bandOn($, 'terminal')
+
+    await ui.press({ key: 'more' })
+    expect((await buttonsOn(ui)).some(label => label.startsWith('Update Kit'))).toBe(false)
+    await ui.unmount()
+  })
+
   onEachSurface('a folder that is no repository of its own leaves the row on the owner\'s', async ($, on, surface) => {
     // Asked from that folder, git answers with the repository above it.
-    const kit = external(on, { tops: {}, changed: 4 })
+    const kit = external(on, { tops: {}, repos: {}, changed: 4 })
 
     await start($, kit)
 
@@ -1053,12 +1231,18 @@ describe('an external project', () => {
     ['a path from the disk\'s root', JSON.stringify({ folder: '/srv/acme-app' })],
     ['the kit\'s own folder', JSON.stringify({ folder: 'project-os' })],
     ['the folder of feature docs', JSON.stringify({ folder: 'features' })],
+    ['the kit\'s own folder in other letters', JSON.stringify({ folder: 'Project-OS' })],
+    ['a path from the home folder', JSON.stringify({ folder: '~/acme-app' })],
+    ['a folder that is not there', JSON.stringify({ folder: 'missing' })],
   ] as const) {
     test(`a setting that names ${what} leaves the row on the owner's repository`, async ($, on) => {
       const kit = external(on, {
         files: { [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS, [SETTING]: setting },
         // Whatever folder it names, git would answer for it as a repository.
-        tops: { [CLIENT]: CLIENT, [`${OWNER}/project-os`]: `${OWNER}/project-os`, [`${OWNER}/features`]: `${OWNER}/features` },
+        tops: { [CLIENT]: CLIENT, [`${OWNER}/project-os`]: `${OWNER}/project-os`, [`${OWNER}/features`]: `${OWNER}/features`, [`${OWNER}/~/acme-app`]: `${OWNER}/~/acme-app` },
+        present: ['project-os/Hooks-settings.json', 'acme-app/.git', 'project-os/.git', 'features/.git'].map(
+          place => `${OWNER}/${place}`,
+        ),
         changed: 1,
       })
 
@@ -1083,6 +1267,19 @@ describe('an external project', () => {
       expect(places(kit, 'status')).toEqual([plain(CLIENT)])
     })
   }
+
+  test('a client\'s folder one level down is followed', async ($, on) => {
+    const nested = `${OWNER}/clients/acme-app`
+    const kit = external(on, {
+      files: { [`${OWNER}/CLAUDE.md`]: KIT_HEADINGS, [SETTING]: JSON.stringify({ folder: 'clients/acme-app' }) },
+      present: [`${OWNER}/project-os/Hooks-settings.json`, `${nested}/.git`],
+      tops: { [nested]: nested },
+      changed: 1,
+    })
+
+    await start($, kit)
+    expect(places(kit, 'status')).toEqual([plain(nested)])
+  })
 
   test('with no setting the row reads one place, as it always did', async ($, on) => {
     const kit = install(on, { changed: 1 })

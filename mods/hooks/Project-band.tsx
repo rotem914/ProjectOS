@@ -3562,58 +3562,154 @@ function clientFolderIn(text: string): string | null {
   return NEVER_CODE.includes((parts[0] ?? '').toLowerCase()) ? null : named
 }
 
-// The client's repository of an external project whose kit sits in one of
-// `roots`, the first that names one, with the owner's folder above it. Null
-// for an internal project, and for a folder that is no repository of its
-// own: git then answers with the repository above it.
-async function clientOf(
-  $: Dollar,
-  roots: readonly (string | null)[],
-  home: string | undefined,
-): Promise<{ root: string; where: { top: string; gitDir: string } } | null> {
-  const asked: string[] = []
+type Repository = { top: string; gitDir: string }
 
-  for (const root of roots) {
-    if (root === null || root === '' || asked.some(one => isSamePath(one, root))) {
-      continue
+// The folder the kit's files are in, looked for as the plugin and the folder
+// guard look for it: the nearest folder at or above the session's own that
+// carries the kit's marker. Null where there is none.
+async function kitAbove($: Dollar, folder: string): Promise<string | null> {
+  let dir: string | null = folder
+
+  for (let step = 0; step < 64 && dir !== null && dir !== ''; step += 1) {
+    const here: string = dir
+    const found = await Promise.all(
+      KIT_MARKERS.map(marker => $.fs.exists(joinPath(here, marker)).catch(() => false)),
+    )
+
+    if (found.some(Boolean)) {
+      return here
     }
 
-    asked.push(root)
+    const above: string | null = parentOf(here)
 
-    let named: string | null = null
-
-    try {
-      named = clientFolderIn(await $.fs.read(joinPath(root, CODE_SETTING)))
-    } catch {
-      // No setting in this folder: an internal project, as far as it says.
-    }
-
-    if (named === null) {
-      continue
-    }
-
-    const folder = joinPath(root, named)
-    const where = await whereOf($, folder, home)
-
-    if (where !== null && isSamePath(where.top, folder)) {
-      return { root, where }
-    }
+    dir = above === null || isSamePath(above, here) ? null : above
   }
 
   return null
+}
+
+// The client's folder the project's setting names, with the owner's folder
+// above it, or null for an internal project. A folder with no .git of its
+// own is no client's folder: the plugin says so when the session starts.
+async function clientNamed(
+  $: Dollar,
+  folder: string,
+): Promise<{ kit: string; client: string } | null> {
+  const kit = await kitAbove($, folder)
+
+  if (kit === null) {
+    return null
+  }
+
+  try {
+    const named = clientFolderIn(await $.fs.read(joinPath(kit, CODE_SETTING)))
+
+    if (named === null) {
+      return null
+    }
+
+    const client = joinPath(kit, named)
+
+    return (await $.fs.exists(joinPath(client, '.git'))) ? { kit, client } : null
+  } catch {
+    // No setting there: an internal project.
+    return null
+  }
+}
+
+// What git says of the client's folder: the repository whose top it is,
+// 'other' when it is only a folder inside another one, and 'silent' when git
+// gave no answer. The prefix is empty exactly at a repository's top, so no
+// two spellings of a path are compared, and a linked folder reads right.
+async function clientAnswer(
+  $: Dollar,
+  client: string,
+  home: string | undefined,
+): Promise<Repository | 'other' | 'silent'> {
+  const asked = await git(
+    $,
+    ['rev-parse', '--show-toplevel', '--git-common-dir', '--show-prefix'],
+    client,
+    LOCAL_GIT_MS,
+  )
+  const [top = '', named = '', prefix = ''] = asked.out.split(/\r?\n/).map(line => line.trim())
+
+  if (asked.code !== 0 || top === '') {
+    return 'silent'
+  }
+
+  if (prefix !== '') {
+    return 'other'
+  }
+
+  return {
+    top,
+    gitDir: (named === '' ? null : placeOf(named, client, home)) ?? joinPath(top, '.git'),
+  }
+}
+
+// Which repository the row follows, and the folder the kit's files are in.
+// Everything that reads or pushes asks here, so the row can never count one
+// repository and push the other (review 2026-12-25: a press on Push sent the
+// owner's records and left the client's commits waiting). `silent` names a
+// client's folder git gave no answer about: never read as the owner's own
+// repository, which is a different project.
+type Place =
+  | { kind: 'found'; folder: string; where: Repository | null; kit: string | null }
+  | { kind: 'silent'; kit: string; client: string }
+
+async function currentPlace($: Dollar, home: string | undefined): Promise<Place> {
+  const folder = await folderOf($)
+
+  if (folder === '') {
+    return { kind: 'found', folder, where: null, kit: null }
+  }
+
+  const [own, named] = await Promise.all([
+    whereOf($, folder, home),
+    clientNamed($, folder),
+  ])
+
+  if (named !== null) {
+    const answer = await clientAnswer($, named.client, home)
+
+    if (answer === 'silent') {
+      return { kind: 'silent', kit: named.kit, client: named.client }
+    }
+
+    if (answer !== 'other') {
+      return { kind: 'found', folder, where: answer, kit: named.kit }
+    }
+  }
+
+  return { kind: 'found', folder, where: own, kit: own?.top ?? null }
 }
 
 // The repository the session is in: the branch, its online copy, the
 // shortcuts, and the count of files.
 async function passRepo($: Dollar): Promise<void> {
   const home = await homeOf($)
-  const folder = await folderOf($)
-  const own = folder === '' ? null : await whereOf($, folder, home)
+  const place = await currentPlace($, home)
+
+  // Git gave no answer about the client's folder. The row keeps what the last
+  // pass showed of this project, and with nothing to keep it is the label
+  // alone. The next pass asks again.
+  if (place.kind === 'silent') {
+    const isKept = work.kitTop !== null && isSamePath(work.kitTop, place.kit)
+
+    work.kitTop = place.kit
+    await writeFacts($, now =>
+      now === null || (isKept && now.repo !== null)
+        ? now
+        : { ...now, project: cutToLabel(nameOf(place.client)), repo: null, shortcuts: [] },
+    )
+
+    return
+  }
+
   // In an external project the repository the row follows is the client's,
   // and the kit's files are in the owner's folder above it.
-  const client = folder === '' ? null : await clientOf($, [folder, own?.top ?? null], home)
-  const where = client?.where ?? own
-  const kitTop = client?.root ?? where?.top ?? null
+  const { folder, where, kit: kitTop } = place
 
   work.kitTop = kitTop
   // The start screen's waiting folder is no project: its name is not shown.
@@ -3918,8 +4014,15 @@ async function refresh($: Dollar): Promise<void> {
 // asks or acts. No count of files, no network, nothing about the plugin copy.
 async function branchNow($: Dollar): Promise<BranchPart | null> {
   const home = await homeOf($)
-  const folder = await folderOf($)
-  const where = folder === '' ? null : await whereOf($, folder, home)
+  const place = await currentPlace($, home)
+
+  // No answer about the client's folder: the press is told so, and the row
+  // keeps what it shows.
+  if (place.kind === 'silent') {
+    return null
+  }
+
+  const where = place.where
   const part = where === null ? null : await branchPartOf($, where, home)
 
   await writeFacts($, now => {

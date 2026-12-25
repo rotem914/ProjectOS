@@ -573,8 +573,8 @@ try {
   // out loud. The plugin's own copy of the guard holds the client's folder.
   {
     const EXT = kitProject(path.join(TMP, 'external'));
-    fs.mkdirSync(path.join(EXT, 'acme-app', '.git'), { recursive: true });
     fs.mkdirSync(path.join(EXT, 'acme-app', 'src'), { recursive: true });
+    spawnSync('git', ['init', '-q'], { cwd: path.join(EXT, 'acme-app') });
     const setting = (value) => fs.writeFileSync(path.join(EXT, 'project-os', 'Code-folder.json'), typeof value === 'string' ? value : JSON.stringify(value));
     const writeTo = (...parts) => pay(EXT, { tool_name: 'Write', tool_input: { file_path: fwd(path.join(EXT, ...parts)), content: 'x' } });
     r = dispatch('session', {}, EXT);
@@ -590,7 +590,26 @@ try {
     r = dispatch('session', {}, path.join(EXT, 'acme-app', 'src'));
     t('external: and so is one opened deeper inside it', r.code === 0 && r.out.includes('was opened on the client'), r.out);
     r = dispatch('prompt', {}, EXT);
-    t('external: a prompt carries no extra line', r.code === 0 && !r.out.includes('external project'), r.out);
+    t('external: a prompt carries no extra line', r.code === 0 && !r.out.includes('external project') && !r.out.includes('names no client folder'), r.out);
+    r = dispatch('session', {}, path.join(EXT, WIN ? 'ACME-APP' : 'acme-app'));
+    t('external: a session on the client\'s folder is told so in whatever letters it was opened', r.out.includes('was opened on the client'), r.out);
+    // The promise that the guard refuses is made only where one does.
+    const HURT = pluginCopy(path.join(TMP, 'plugin with a broken folder guard'));
+    fs.writeFileSync(pluginGuard(HURT, 'Path-guard.mjs'), '<<<<<<< HEAD\n');
+    r = dispatch('session', {}, EXT, { plugin: HURT });
+    t('external: with the folder guard off, session start says no guard refuses', r.out.includes('guards OFF') && r.out.includes('NO guard refuses it') && !r.out.includes('the folder guard refuses it'), r.out);
+    {
+      const OLD = kitProject(path.join(TMP, 'external with its own guard'));
+      fs.mkdirSync(path.join(OLD, 'acme-app'), { recursive: true });
+      spawnSync('git', ['init', '-q'], { cwd: path.join(OLD, 'acme-app') });
+      fs.writeFileSync(path.join(OLD, 'project-os', 'Code-folder.json'), '{"folder":"acme-app"}');
+      install(OLD);
+      r = dispatch('session', { source: 'startup' }, OLD, { sid: newSid() });
+      t('external: a project that wires its own current guard gets the promise', r.out.includes('the folder guard refuses it'), r.out);
+      fs.writeFileSync(path.join(OLD, 'project-os', 'guards', 'Path-guard.mjs'), '// a guard from before the client\'s folder\n');
+      r = dispatch('session', { source: 'startup' }, OLD, { sid: newSid() });
+      t('external: one that wires an older guard is told no guard refuses', r.out.includes('NO guard refuses it'), r.out);
+    }
     r = dispatch('pretool', writeTo('acme-app', 'CLAUDE.md'), EXT);
     t('external: the plugin\'s guard refuses a CLAUDE.md into the client\'s folder', r.code === 2 && r.err.includes('the client\'s folder') && r.err.includes('live in the project folder above it'), r.err);
     r = dispatch('pretool', writeTo('acme-app', '.claude', 'launch.json'), path.join(EXT, 'acme-app'));
@@ -604,8 +623,12 @@ try {
       ['one of the kit\'s own folders', { folder: 'project-os' }, '"project-os" is one of ProjectOS\'s own folders'],
       ['no folder', {}, 'it names no folder'],
       ['text that is not JSON', '{ folder: acme-app', 'it is not valid JSON'],
+      ['one of them in other letters', { folder: 'Project-OS' }, 'is one of ProjectOS\'s own folders'],
+      ['a path from the home folder', { folder: '~/acme-app' }, 'is not a folder inside this project'],
     ]) {
       setting(value);
+      r = dispatch('prompt', {}, EXT);
+      t(`external: a setting naming ${what} is said on a prompt too`, r.code === 0 && r.out.includes('names no client folder') && r.out.includes(why), r.out);
       r = dispatch('session', {}, EXT);
       t(`external: a setting naming ${what} is said out loud, with the reason`, r.code === 0 && r.out.includes('names no client folder') && r.out.includes(why) && r.out.includes('NOT protected') && !r.out.includes('external project:'), r.out);
     }
@@ -615,6 +638,36 @@ try {
     t('external: a folder that is no repository of its own is said out loud too', r.code === 0 && r.out.includes('"plain" is not a repository of its own'), r.out);
     r = dispatch('pretool', writeTo('acme-app', 'CLAUDE.md'), EXT);
     t('external: and under such a setting the project is read as internal', r.code === 0, r.err);
+    // Saved oddly, the setting is still read; its text never floods the
+    // session or breaks the plugin's line in two.
+    for (const [what, value] of [
+      ['a byte order mark', '\uFEFF{"folder":"acme-app"}'],
+      ['a leading dot, spaces and a closing slash', { folder: ' ./acme-app/ ' }],
+    ]) {
+      setting(value);
+      r = dispatch('session', {}, EXT);
+      t(`external: a setting saved with ${what} is read`, r.out.includes('external project: the client\'s repository is acme-app/'), r.out);
+    }
+    setting({ folder: 'x'.repeat(200000) });
+    r = dispatch('session', {}, EXT);
+    t('external: a very long name is cut short', r.out.length < 5000 && r.out.includes('xxx..."'), String(r.out.length));
+    setting({ folder: 'one\ntwo' });
+    r = dispatch('session', {}, EXT);
+    t('external: a line break in the name stays on the plugin\'s one line', r.out.includes('"one two"'), r.out);
+    fs.mkdirSync(path.join(EXT, 'hollow', '.git'), { recursive: true });
+    setting({ folder: 'hollow' });
+    r = dispatch('session', {}, EXT);
+    t('external: an empty .git folder is no repository', r.out.includes('names no client folder') && r.out.includes('"hollow"'), r.out);
+    fs.writeFileSync(path.join(EXT, 'project-os', 'Hooks-settings.json'), '{ broken');
+    setting({ folder: 'acme-app' });
+    r = dispatch('session', {}, EXT);
+    t('external: said with a broken marker too', r.out.includes('external project: the client\'s repository is acme-app/'), r.out);
+    {
+      const ODD = kitProject(path.join(TMP, 'external with a folder for a setting'));
+      fs.mkdirSync(path.join(ODD, 'project-os', 'Code-folder.json'));
+      r = dispatch('session', {}, ODD);
+      t('external: a folder in the setting\'s place is said to be unreadable', r.out.includes('the file cannot be read'), r.out);
+    }
   }
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

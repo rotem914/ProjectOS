@@ -279,6 +279,7 @@ function main() {
   process.stderr.write(
     [
       `CHECK FAILED: \`${COMMAND}\` does not pass with the changes this turn left.`,
+      ...(CODE ? [`It ran in the client's folder, ${CODE.replace(/\\/g, '/')}. Run it there yourself, not in the project folder.`] : []),
       'The owner has already read your reply. Do not repeat it.',
       'Fix what the check reports, run the check yourself until it passes, then add ONE short',
       'reply that says what was broken and that it is fixed. If the failure is not yours to fix',

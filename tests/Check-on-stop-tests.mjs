@@ -469,6 +469,79 @@ test('approve names the client\'s folder, and the plugin then runs the check the
 
   assert.equal(ran.code, 2);
   assert.match(ran.err, /CHECK FAILED/);
+  // The assistant's own shell is in the owner's folder, so it is told where.
+  assert.equal(ran.err.includes(`It ran in the client's folder, ${code.replace(/\\/g, '/')}.`), true);
+});
+
+test('a second change to the same file after a pass is checked again', () => {
+  const { root, code } = external();
+  const counter = path.join(dir, `runs-${seq++}.txt`).replace(/\\/g, '/');
+  const counts = `node -e "require('fs').appendFileSync('${counter}', 'x')"`;
+
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+  assert.equal(guardIn(root, code, counts).code, 0);
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2222\n');
+  assert.equal(guardIn(root, code, counts).code, 0);
+  assert.equal(fs.readFileSync(counter, 'utf8'), 'xx');
+});
+
+test('an approval holds for the folder it named, and no other', () => {
+  const { root, code } = external({ command: FAIL });
+  const setting = path.join(root, 'project-os', 'Code-folder.json');
+  const aside = path.join(root, 'project-os', 'Code-folder.aside');
+
+  // Approved as an internal project, then the setting arrives.
+  fs.renameSync(setting, aside);
+  plugin('approve', root);
+  fs.renameSync(aside, setting);
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+  assert.equal(plugin('stop', root).code, 0);
+  plugin('approve', root);
+  assert.equal(plugin('stop', root).code, 2);
+});
+
+test('the client\'s folder gone from its name: the check stops, and never runs on the owner\'s records', () => {
+  const { root, code } = external({ command: FAIL });
+
+  plugin('approve', root);
+  // The same state as a rename: the folder is there under another name, and
+  // the owner's repository shows it as new files. A real rename can be
+  // refused on Windows right after git ran in the folder.
+  fs.cpSync(code, path.join(root, 'acme-web'), { recursive: true });
+  fs.rmSync(code, { recursive: true, force: true });
+  assert.equal(plugin('stop', root).code, 0);
+  assert.match(plugin('prompt', root).out, /names no client folder.*"acme-app" is not there/);
+  assert.match(plugin('approve', root).out, /Nothing approved.*is not there/);
+});
+
+test('an empty .git folder is no client\'s repository, and the owner\'s records are not its code', () => {
+  const { root, code } = external({ command: FAIL });
+
+  plugin('approve', root);
+  fs.rmSync(path.join(code, '.git'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(code, '.git'));
+  fs.writeFileSync(path.join(root, 'project-os', 'Kit-version.json'), '{}');
+  assert.equal(plugin('stop', root).code, 0);
+});
+
+test('a client\'s worktree, where .git is a file, is checked', () => {
+  const { root, code } = external({ command: FAIL });
+  const tree = path.join(root, 'acme-tree');
+
+  git(code, 'worktree', 'add', '-q', tree, '-b', 'tree');
+  fs.writeFileSync(path.join(root, 'project-os', 'Code-folder.json'), JSON.stringify({ folder: 'acme-tree' }));
+  plugin('approve', root);
+  fs.writeFileSync(path.join(tree, 'src', 'app.ts'), 'export const a = 2\n');
+  assert.equal(plugin('stop', root).code, 2);
+});
+
+test('an owner\'s folder that is no repository is checked the same way', () => {
+  const { root, code } = external({ command: FAIL });
+
+  fs.rmSync(path.join(root, '.git'), { recursive: true, force: true });
+  plugin('approve', root);
+  fs.writeFileSync(path.join(code, 'src', 'app.ts'), 'export const a = 2\n');
+  assert.equal(plugin('stop', root).code, 2);
 });
 
 test('a session opened on the client\'s folder itself is checked the same way', () => {
