@@ -1309,6 +1309,113 @@ describe('what is waiting', () => {
     await ui.unmount()
   })
 
+  // The install makes no repository: the first Go commit does. The row of a
+  // fresh install stood empty until then (owner, 2026-12-25).
+  const FRESH = ['### `Go commit`', '### `FAST MODE` (also `FAST ON`)', '### `Go conversation`', '### `Go update kit`'].join('\n')
+  const fresh = (on: On, changes: Partial<World> = {}): Kit =>
+    install(on, {
+      top: null,
+      files: { 'D:/Work/Site/CLAUDE.md': FRESH },
+      present: ['D:/Work/Site/project-os/Hooks-settings.json'],
+      ...changes,
+    })
+
+  onEachSurface('a project with the kit and no repository yet has its buttons, with nothing counted', async ($, on, surface) => {
+    const kit = fresh(on)
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await wordsOn(ui)).toBe('Site')
+    expect(await buttonsOn(ui)).toEqual(['Go commit', 'Fast mode', '\u22ee'])
+    await ui.press({ key: 'more' })
+    expect(await buttonsOn(ui)).toEqual(['Go conversation', 'Compact', 'X'])
+    await ui.press({ key: 'cancel' })
+    // Git is asked where the folder is, and nothing more.
+    expect(gitRuns(kit.world, 'status')).toHaveLength(0)
+    expect(gitRuns(kit.world, 'ls-remote')).toHaveLength(0)
+
+    // The press sends the phrase, and the commit makes the repository.
+    await ui.press({ key: 'go-commit' })
+    await kit.clock.settle()
+    expect(kit.world.prompts.map(prompt => prompt.text)).toEqual(['Go commit'])
+    kit.world.top = 'D:/Work/Site'
+    kit.world.changed = 3
+    await endTurn($, kit)
+    expect(await buttonsOn(ui)).toEqual(['Go commit \u00b7 3', 'Fast mode', '\u22ee'])
+    kit.world.changed = 0
+    await endTurn($, kit)
+    expect(await buttonsOn(ui)).toEqual(['Fast mode', '\u22ee'])
+    await ui.unmount()
+  })
+
+  onEachSurface('a kit installed in the middle of a conversation brings the buttons after that reply', async ($, on, surface) => {
+    const kit = fresh(on, { files: {}, present: [] })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await buttonsOn(ui)).toEqual([])
+    kit.world.files['D:/Work/Site/CLAUDE.md'] = FRESH
+    kit.world.present.push('D:/Work/Site/project-os/Hooks-settings.json')
+    await endTurn($, kit)
+    expect(await buttonsOn(ui)).toEqual(['Go commit', 'Fast mode', '\u22ee'])
+    await ui.unmount()
+  })
+
+  test('the modes work in a project with no repository yet', async ($, on) => {
+    const kit = fresh(on)
+
+    await start($, kit)
+
+    const ui = await bandOn($, 'desktop')
+    const say = async (text: string): Promise<string[]> => {
+      await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+      await kit.clock.settle()
+
+      return buttonsOn(ui)
+    }
+
+    expect(await say('Go conversation')).toEqual(['Go commit', 'Conversations off', '\u22ee'])
+    expect(await say('Conversations off')).toEqual(['Go commit', 'Fast mode', '\u22ee'])
+    expect(await say('FAST ON')).toEqual(['Go commit', 'Fast Off', '\u22ee'])
+    await ui.unmount()
+  })
+
+  test('opened deeper in a project with no repository yet, the kit above is found', async ($, on) => {
+    const kit = fresh(on, { folder: 'D:\\Work\\Site\\notes' })
+
+    await start($, kit)
+
+    const ui = await bandOn($, 'desktop')
+
+    expect(await buttonsOn(ui)).toEqual(['Go commit', 'Fast mode', '\u22ee'])
+    await ui.unmount()
+  })
+
+  // Only git's own word that there is no repository makes a project new: one
+  // git cannot read, or a git that does not answer, is not.
+  const unread: Array<[string, Partial<World>]> = [
+    ['git cannot read', { broken: ['rev-parse'] }],
+    ['git gives no answer about', { silent: ['rev-parse'] }],
+  ]
+
+  for (const [what, changes] of unread) {
+    test(`a project ${what} is not taken for a new one`, async ($, on) => {
+      const kit = fresh(on, { top: 'D:/Work/Site', ...changes })
+
+      await start($, kit)
+      await kit.clock.advance(60_000)
+
+      const ui = await bandOn($, 'desktop')
+
+      expect(await buttonsOn(ui)).toEqual([])
+      await ui.unmount()
+    })
+  }
+
   onEachSurface('counts uncommitted files and commits to push', async ($, on, surface) => {
     const kit = install(on, { changed: 3, ahead: 2 })
 
@@ -3115,6 +3222,39 @@ describe('the shortcut buttons', () => {
     await reply('I would keep it.\n\nConversation mode on\n\n----\n\nFast mode on')
     await kit.clock.settle()
     expect(await buttonsOn(ui)).toEqual(['Conversations off', '\u22ee'])
+    await ui.unmount()
+  })
+
+  // The install's closing list says what each phrase does, and quotes the
+  // words that end this mode. The row offered them as an answer in a
+  // conversation that never entered it (owner, 2026-12-25).
+  onEachSurface('a reply that only describes the mode puts no off button in the row', async ($, on, surface) => {
+    const kit = install(on, { files: { 'D:/Work/Site/CLAUDE.md': TALK_HEADINGS } })
+
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+    const reply = async (answer: string): Promise<string[]> => {
+      await $.turn.complete({ answer, durationMs: 1200, isAborted: false, turnId: 'turn-1', reason: 'answer' })
+      await kit.clock.settle()
+
+      return buttonsOn(ui)
+    }
+    const listed =
+      '**Go conversation**\nDrop the reply format and just talk, until you say `Conversations off`.\n\n' +
+      '**Full report**\nLift the length limit.\n\n----\n# Next\n\nTry a few remarks.'
+
+    expect(await reply(listed)).toEqual(['Fast mode', '\u22ee'])
+    // A word the same reply does ask for keeps its button.
+    expect(await reply(`${listed}\nSay \`Start\` and I begin.`)).toEqual(['Start', 'Fast mode', '\u22ee'])
+
+    // With the mode on its own button is there, once, whatever a reply says.
+    await $.prompt.submit(typed('Go conversation'))
+    await kit.clock.settle()
+    expect(await reply('Say `Conversations off` when you are done.\n\nConversation mode on')).toEqual([
+      'Conversations off',
+      '\u22ee',
+    ])
     await ui.unmount()
   })
 

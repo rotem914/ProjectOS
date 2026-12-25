@@ -829,7 +829,11 @@ const FIX_ALL = VERDICT_WORDS[0]
 // it: its own button at the far end was missed beside the asked ones (owner,
 // 2026-10-20, "Say Type tokens, say Go commit" read as one button), and that
 // button then steps aside (planOf; owner, 2026-11-06).
-const ROW_SHORTCUTS = [FAST_SHORTCUT] as const
+// The words that end Go conversation have a button of their own too, there
+// only while the mode is on. The install's closing list describes the mode,
+// "until you say `Conversations off`", and the row offered that as an answer
+// in a conversation that never entered it (owner, 2026-12-25).
+const ROW_SHORTCUTS = [FAST_SHORTCUT, CONVERSATION_OFF_SENT] as const
 const FIX_WORD = /^fix\s/i
 const SAY_GO_KIT = /\bsay\s+`?go kit`?(?![\w])/gi
 const SAY_QUOTED = /\bsay\s+`([^`\n]{1,24})`/gi
@@ -1203,13 +1207,19 @@ async function git(
   }
 }
 
+// What git says of a folder that is in no repository at all. A repository it
+// cannot read is refused in other words, and a git set to another language
+// says it differently: both read as no answer, never as a new project.
+const NO_REPOSITORY = /not a git repository \(or any /i
+
 // The repository a folder is in: its top folder, and the folder git keeps its
-// own files in, which is shared by every worktree of the repository.
+// own files in, which is shared by every worktree of the repository. 'none'
+// when git says there is none, null when it gave no answer.
 async function whereOf(
   $: Dollar,
   folder: string,
   home: string | undefined,
-): Promise<{ top: string; gitDir: string } | null> {
+): Promise<{ top: string; gitDir: string } | 'none' | null> {
   const asked = await git(
     $,
     ['rev-parse', '--show-toplevel', '--git-common-dir'],
@@ -1219,7 +1229,7 @@ async function whereOf(
   const [top = '', named = ''] = asked.out.split(/\r?\n/).map(line => line.trim())
 
   if (asked.code !== 0 || top === '') {
-    return null
+    return asked.code !== null && NO_REPOSITORY.test(asked.err) ? 'none' : null
   }
 
   return {
@@ -2074,8 +2084,16 @@ function commitLabelOf(known: ProjectBandFacts): string {
 
 function canCommitOf(known: ProjectBandFacts): boolean {
   return (
-    known.repo !== null && known.shortcuts.includes(MAIN_SHORTCUT) && (known.repo?.files ?? 0) > 0
+    known.shortcuts.includes(MAIN_SHORTCUT) &&
+    (isNewProject(known) || (known.repo?.files ?? 0) > 0)
   )
+}
+
+// A project that carries the kit and has no repository until its first Go
+// commit. Git has nothing to count there, so the button reads the phrase
+// alone.
+function isNewProject(known: ProjectBandFacts): boolean {
+  return known.repo === null && known.isNew === true
 }
 
 function isCommitWord(word: string): boolean {
@@ -2130,6 +2148,7 @@ function planOf(
   now: number | null = null,
 ): RowPlan {
   const isInRepo = known.repo !== null
+  const isInProject = isInRepo || isNewProject(known)
   // Go commit shows only while there is something to commit (owner,
   // 2026-10-04): with nothing waiting, or before git has counted, it is in
   // neither the row nor the More list. A reply that asks for it already
@@ -2146,11 +2165,11 @@ function planOf(
   // does, in the row and behind More, and the list no longer offers the
   // mode (owner, 2026-11-12).
   const isTalking =
-    isInRepo && known.isConversation === true && known.shortcuts.includes(CONVERSATION_SHORTCUT)
+    isInProject && known.isConversation === true && known.shortcuts.includes(CONVERSATION_SHORTCUT)
   const hasFast =
-    canSend && isInRepo && (isTalking || known.shortcuts.includes(FAST_SHORTCUT))
+    canSend && isInProject && (isTalking || known.shortcuts.includes(FAST_SHORTCUT))
   const fastPhrase = isTalking ? CONVERSATION_SHORTCUT : FAST_SHORTCUT
-  const others: string[] = isInRepo && canSend
+  const others: string[] = isInProject && canSend
     ? [
         ...SHORTCUTS.filter(
           phrase =>
@@ -3653,7 +3672,9 @@ async function clientAnswer(
 // repository and push the other (review 2026-12-25: a press on Push sent the
 // owner's records and left the client's commits waiting). `silent` names a
 // client's folder git gave no answer about: never read as the owner's own
-// repository, which is a different project.
+// repository, which is a different project. A `kit` with no `where` is a new
+// project: the kit is installed, and its first commit has not made the
+// repository yet.
 type Place =
   | { kind: 'found'; folder: string; where: Repository | null; kit: string | null }
   | { kind: 'silent'; kit: string; client: string }
@@ -3682,76 +3703,25 @@ async function currentPlace($: Dollar, home: string | undefined): Promise<Place>
     }
   }
 
+  if (own === 'none') {
+    return { kind: 'found', folder, where: null, kit: await kitAbove($, folder) }
+  }
+
   return { kind: 'found', folder, where: own, kit: own?.top ?? null }
 }
 
-// The repository the session is in: the branch, its online copy, the
-// shortcuts, and the count of files.
-async function passRepo($: Dollar): Promise<void> {
-  const home = await homeOf($)
-  const place = await currentPlace($, home)
-
-  // Git gave no answer about the client's folder. The row keeps what the last
-  // pass showed of this project, and with nothing to keep it is the label
-  // alone. The next pass asks again.
-  if (place.kind === 'silent') {
-    const isKept = work.kitTop !== null && isSamePath(work.kitTop, place.kit)
-
-    work.kitTop = place.kit
-    await writeFacts($, now =>
-      now === null || (isKept && now.repo !== null)
-        ? now
-        : { ...now, project: cutToLabel(nameOf(place.client)), repo: null, shortcuts: [] },
-    )
-
-    return
-  }
-
-  // In an external project the repository the row follows is the client's,
-  // and the kit's files are in the owner's folder above it.
-  const { folder, where, kit: kitTop } = place
-
-  work.kitTop = kitTop
-  // The start screen's waiting folder is no project: its name is not shown.
-  const isWaiting = where === null && isWaitingFolder(folder)
-  const project = isWaiting ? null : await projectOf($, where?.top ?? null, folder)
-
-  // Outside a git repository the row is the label alone.
-  if (where === null) {
-    await writeFacts($, now =>
-      now === null
-        ? now
-        : {
-            ...now,
-            project,
-            repo: null,
-            shortcuts: [],
-            pluginUpdate: null,
-            heavy: null,
-            backup: null,
-            server: null,
-            isUnstarted: work.isUnstarted,
-          },
-    )
-
-    return
-  }
-
-  // The project's name is written before the rest is asked: it is the row's
-  // label, and the label never waits for the counts.
-  await writeFacts($, now => (now === null ? now : { ...now, project }))
-
-  // The kit's files sit at the repository's top, and in an external project
-  // in the owner's folder above the client's repository.
-  const kit = kitTop ?? where.top
-
-  startPluginPass($)
-  startHeavyPass($, kit)
-  startServerPass($, [kit, folder])
-
-  const counting = countFiles($, where.top)
-  const [part, listed, hasKit, kitCommit, hasResearch] = await Promise.all([
-    branchPartOf($, where, home),
+// What the kit's own files say of the project: the shortcuts its CLAUDE.md
+// carries, whether it stands on the kit, and on which of its commits.
+async function kitPartOf(
+  $: Dollar,
+  kit: string,
+  folder: string,
+): Promise<
+  Required<
+    Pick<ProjectBandFacts, 'shortcuts' | 'isUpdateByLink' | 'hasKit' | 'kitCommit' | 'hasResearch'>
+  >
+> {
+  const [listed, hasKit, kitCommit, hasResearch] = await Promise.all([
     shortcutsOf($, [kit, folder]),
     // The kit's marker file, in either spelling.
     Promise.all(
@@ -3791,9 +3761,95 @@ async function passRepo($: Dollar): Promise<void> {
   const shortcuts = isUpdateByLink
     ? SHORTCUTS.filter(phrase => phrase === UPDATE_SHORTCUT || listed.includes(phrase))
     : listed
+
+  return { shortcuts, isUpdateByLink, hasKit, kitCommit, hasResearch }
+}
+
+// The repository the session is in: the branch, its online copy, the
+// shortcuts, and the count of files.
+async function passRepo($: Dollar): Promise<void> {
+  const home = await homeOf($)
+  const place = await currentPlace($, home)
+
+  // Git gave no answer about the client's folder. The row keeps what the last
+  // pass showed of this project, and with nothing to keep it is the label
+  // alone. The next pass asks again.
+  if (place.kind === 'silent') {
+    const isKept = work.kitTop !== null && isSamePath(work.kitTop, place.kit)
+
+    work.kitTop = place.kit
+    await writeFacts($, now =>
+      now === null || (isKept && now.repo !== null)
+        ? now
+        : {
+            ...now,
+            project: cutToLabel(nameOf(place.client)),
+            repo: null,
+            shortcuts: [],
+            isNew: false,
+          },
+    )
+
+    return
+  }
+
+  // In an external project the repository the row follows is the client's,
+  // and the kit's files are in the owner's folder above it.
+  const { folder, where, kit: kitTop } = place
+
+  work.kitTop = kitTop
+  // The start screen's waiting folder is no project: its name is not shown.
+  const isWaiting = where === null && isWaitingFolder(folder)
+  const project = isWaiting ? null : await projectOf($, where?.top ?? null, folder)
+
+  // Outside a git repository the row is the label alone. Only a new project
+  // that carries the kit has its buttons too: the install makes no
+  // repository, the first Go commit does, and until then the row of a fresh
+  // install stood empty (owner, 2026-12-25).
+  if (where === null) {
+    const isNew = kitTop !== null && !isWaiting
+    const part = isNew ? await kitPartOf($, kitTop, folder) : { shortcuts: [] }
+
+    await writeFacts($, now =>
+      now === null
+        ? now
+        : {
+            ...now,
+            project,
+            repo: null,
+            ...part,
+            isNew,
+            pluginUpdate: null,
+            heavy: null,
+            backup: null,
+            server: null,
+            isUnstarted: work.isUnstarted,
+          },
+    )
+
+    return
+  }
+
+  // The project's name is written before the rest is asked: it is the row's
+  // label, and the label never waits for the counts.
+  await writeFacts($, now => (now === null ? now : { ...now, project }))
+
+  // The kit's files sit at the repository's top, and in an external project
+  // in the owner's folder above the client's repository.
+  const kit = kitTop ?? where.top
+
+  startPluginPass($)
+  startHeavyPass($, kit)
+  startServerPass($, [kit, folder])
+
+  const counting = countFiles($, where.top)
+  const [part, kitPart] = await Promise.all([
+    branchPartOf($, where, home),
+    kitPartOf($, kit, folder),
+  ])
   const [counted, backup] = await Promise.all([
     countWithin($, counting, FILES_GRACE_MS),
-    backupOf($, kit, shortcuts),
+    backupOf($, kit, kitPart.shortcuts),
   ])
 
   // While a count is still under way the row keeps the number it shows.
@@ -3810,12 +3866,9 @@ async function passRepo($: Dollar): Promise<void> {
     return {
       ...now,
       repo: { ...part, ...(counted.isDone ? (counted.count ?? NOT_COUNTED) : shown) },
-      shortcuts,
+      ...kitPart,
+      isNew: false,
       isUnstarted: work.isUnstarted,
-      isUpdateByLink,
-      hasKit,
-      kitCommit,
-      hasResearch,
       backup,
     }
   })

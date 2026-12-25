@@ -126,7 +126,8 @@ own window, in the desktop app and in the terminal, in every folder you open.
   a local address (`http://localhost:4321`): green while that address
   answers, grey while it does not, whoever started the server.
 - Buttons. One for each kit shortcut the project's `CLAUDE.md` carries:
-  `Go commit` in the row, only while files wait, with their count inside it
+  `Go commit` in the row, only while files wait (or, with no count, in a new
+  project whose first commit has not been made), with their count inside it
   (`Go commit · 1`, and `Go commit · 3 · 7e` where seven of them were
   changed elsewhere, by another chat or by hand, and not by this
   conversation), the rest behind the three dots, where `Compact` always
@@ -149,7 +150,7 @@ own window, in the desktop app and in the terminal, in every folder you open.
   `Approve` and `Approve all`. `Update rule` has no button of its own and comes
   only this way, right after a rule change is proposed. A shortcut behind the
   three dots, such as `Go audit`, is offered the same way when asked for, and so is `Go commit`,
-  which then carries the count of its own button at the far end, and that button steps aside until your next message; only `Fast mode`, which sits in the row, is not. These answers sit right after the project's name, 48
+  which then carries the count of its own button at the far end, and that button steps aside until your next message; only `Fast mode`, which sits in the row, and `Conversations off`, which shows only while its mode is on, are not. These answers sit right after the project's name, 48
   pixels from it, apart from the row's other buttons at its far end.
   A turn that ended before its reply did (you pressed Stop, a usage limit
   or another error ended it, or the reply was cut off at its length limit)

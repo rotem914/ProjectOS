@@ -162,6 +162,13 @@ export type ProjectBandFacts = {
    */
   hasKit?: boolean
   /**
+   * True where the project carries the kit and git says it has no repository
+   * yet: a fresh install, before the first Go commit makes one. The row then
+   * offers its shortcuts with nothing counted. No such key reads the same as
+   * false.
+   */
+  isNew?: boolean
+  /**
    * The age, in days, at which the owner pressed the backup's quiet words
    * away. They stay out of the row until the backup is older than this.
    * Null, or no such key, when they were never pressed away.
