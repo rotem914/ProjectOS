@@ -28,7 +28,8 @@
 //
 // THE CHECKS. Each one is a rule a script can test with no judgment:
 //   - the reply language, when the rules name English: no other script
-//   - the line ceiling of a reply, which a findings list does not have
+//   - the line ceiling of a reply, which a findings list does not have, and
+//     which the setup of a build offer does not count in
 //   - the words in one line
 //   - a divider directly above every `# H1`
 //   - a divider above every bold point headline of a stacked list
@@ -186,6 +187,7 @@ export function readReplyRules(text) {
           reportLines: liftLines ? Number(liftLines[1]) : null,
           reportPhrases: backticked(lift).filter((phrase) => !/\.[A-Za-z0-9]+$/.test(phrase)),
           findingsExempt: /\bfindings list\b[^\n]*\bno ceiling\b/i.test(text),
+          setupExempt: /\bsetup does not count\b/i.test(text),
           labels,
         }
       : null,
@@ -457,6 +459,34 @@ const isInstallReport = ({ lines, skipped }) => {
   return heads.includes('waiting on you') && (heads.includes('what was set') || heads.includes('rules not enforced'));
 };
 
+// The setup of a build offer (the reply rules, "A build is offered with its
+// setup"): a `Setup:` label alone on its line, then the fixed line, its
+// reason, and room for one more. It ends at a blank line, and at the Say word,
+// which is an ask and counts. One per reply, so it never becomes a way around
+// the ceiling. The words in one line are still held inside it.
+const SETUP_LABEL = /^(?:\*\*)?Setup:(?:\*\*)?$/;
+const SETUP_MAX = 3;
+const SAY_LINE = /^(?:\d+[.)]\s+)?Say\b/i;
+
+const setupRows = ({ lines, skipped }) => {
+  const rows = new Set();
+  const at = lines.findIndex((line, i) => !skipped[i] && SETUP_LABEL.test(line.trim()));
+
+  if (at === -1) return rows;
+
+  rows.add(at);
+
+  for (let i = at + 1; i <= at + SETUP_MAX && i < lines.length; i += 1) {
+    const t = lines[i].trim();
+
+    if (skipped[i] || isScaffold(t) || SAY_LINE.test(t)) break;
+
+    rows.add(i);
+  }
+
+  return rows;
+};
+
 /** Rule 1: the prose lines over the ceiling, or null. */
 export function overCeiling(view, ceiling, asked) {
   if (ceiling.findingsExempt && isFindingsList(view, ceiling.labels)) return null;
@@ -464,7 +494,8 @@ export function overCeiling(view, ceiling, asked) {
 
   const wanted = ceiling.reportPhrases.some((phrase) => phraseIn(phrase).test(asked));
   const limit = wanted && ceiling.reportLines ? ceiling.reportLines : ceiling.lines;
-  const count = proseOf(view).length;
+  const setup = ceiling.setupExempt ? setupRows(view) : new Set();
+  const count = proseOf(view).filter(({ i }) => !setup.has(i)).length;
 
   return count > limit ? { count, limit } : null;
 }

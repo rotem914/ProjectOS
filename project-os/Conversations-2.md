@@ -116,3 +116,23 @@ A plan's points open on `Decision:`, never on `Finding:`, whatever rule 10 lists
 Under each copy box holding an address, one link opens it.
 Its words say what it opens, and the full address stays in the box.
 A file path keeps its copy box alone.
+
+### 30 · A build is offered with its setup
+
+Every offer to build a feature carries a bold `Setup:` label, right above its Say word.
+Under the label stands one fixed line, always in these words and this order.
+It opens on "Stay on" or "Move to" with the model, and after a comma comes "ultracode needed" or "ultracode not needed".
+The reason sits on the next line, and for ultracode also how many agents and, where the app shows it, how much of the five-hour window is used.
+The Say word is one and always the same, `Build`.
+A build ordered straight away opens on the same lines, and waits only for a change.
+A fix, a wording change and fast mode get none.
+The setup does not count in the prose lines of rule 1.
+What to suggest, and whose the switch is: `CLAUDE.md` rule 18.
+
+~~~
+**Setup:**
+Move to Fable, ultracode not needed.
+Moving all your content is hard to undo.
+
+Say `Build` and I start.
+~~~

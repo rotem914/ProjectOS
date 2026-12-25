@@ -424,6 +424,19 @@ guard and not at the report. A rule file that still holds a setup placeholder is
 install fills it without the word, and the lock closes when the last
 placeholder goes.
 
+**The model and ultracode are the owner's to switch** (2026-12-26, after work
+was spread across many agents four times with nobody asking for it). Before a
+feature is built, suggest its setup in the fixed line of
+`project-os/Conversations-2.md` rule 30, and never switch either one yourself:
+the owner changes them, or leaves them as they are. The model the project works
+on day to day is the default, a lighter one is for light work, and the strongest
+is for the hardest builds and for what cannot be undone. A plan that already
+names a model for the step (`project-os/Workflow.md` step 5) keeps it. In a long
+chat offer a new one, since changing the model re-reads the whole conversation.
+Ultracode, Claude Code's mode that spreads work across many agents, fits one job
+on many separate parts, once the idea is settled. On `Build` work with whatever
+is on. With ultracode off, one agent does the work, on any task.
+
 ### 19. The same bug twice becomes an atlas row
 
 When a bug pattern appears a second time, or a fix took several attempts

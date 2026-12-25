@@ -247,6 +247,31 @@ test('rule 1: a findings list, plain or bold labels, has no line ceiling', () =>
   assert.equal(flags([1, 2, 3].map((i) => item(i, true)).join('\n\n'), 'Rule 1 (cut hard)'), false);
 });
 
+test('rule 1: the setup of a build offer does not count, and hides nothing else', () => {
+  const setup = '**Setup:**\nStay on Opus, ultracode not needed.\nTwo small parts that have to agree.';
+  const ask = 'Say `Build` and I teach them to talk.';
+  const long = (reply, options) => flags(reply, 'Rule 1 (cut hard)', options);
+
+  assert.equal(long(`${lines(2)}\n\n${setup}\n\n${ask}`), false);
+  assert.equal(long(`${lines(2)}\n\n${setup.replace(/\*\*/g, '')}\n\n${ask}`), false, 'a plain label');
+  assert.equal(
+    long(`${lines(2)}\n\n**Setup:**\nStay on Opus, ultracode needed.\nNine parts, one agent each.\nYour five-hour window is at 13%.\n\n${ask}`),
+    false,
+    'a reason of two lines',
+  );
+  assert.equal(long(`${lines(3)}\n\n${setup}\n\n${ask}`), true, 'three lines and the Say word are four');
+  assert.equal(long(`${lines(3)}\n\n${setup}\n${ask}`), true, 'a Say word glued under it');
+  assert.equal(long(`${lines(2)}\n\n${setup}\nOne more line.\nAnd another one.\n\n${ask}`), true, 'past three lines under the label');
+  assert.equal(long(`${lines(2)}\n\n${setup}\n\n${setup}\n\n${ask}`), true, 'a second setup');
+});
+
+test('rule 1: a project whose rules say nothing of a setup counts those lines', () => {
+  const root = project({ second: null });
+  const reply = `${lines(2)}\n\n**Setup:**\nStay on Opus, ultracode not needed.\nTwo small parts.\n\nSay \`Build\` and I start.`;
+
+  assert.equal(flags(reply, 'Rule 1 (cut hard)', { root }), true);
+});
+
 test('rule 1: the words in a line, read from the rule (sixteen in the kit)', () => {
   const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
 
