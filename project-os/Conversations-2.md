@@ -71,9 +71,9 @@ The day count still stops when the computer sleeps.
 Say `Cloud` and I build the Cloudflare counter.
 ~~~
 
-### 25 · The wrap-up call comes first
+### 25 · The reply closes the turn
 
-The call comes first, and the whole reply follows it as the closing message (rule 19).
+The whole reply is the turn's last message, never a stub after it.
 
 ### 26 · Every finding, with forward energy
 
