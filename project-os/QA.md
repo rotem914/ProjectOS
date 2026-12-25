@@ -176,6 +176,20 @@ reload. Console: no new errors.
 `CLAUDE.md` rule 6 holds this rule in full: search before you claim a browser tool is
 missing, what an empty search means here, and what a refused or blocked tool is.
 
+## 12. Stress the change
+
+In full on a medium or high risk change, and on anything shared.
+
+- Before starting, name its limits: the most, the least, the longest, the slowest.
+- Where limits can meet in real use, test them together.
+- Where something waits or saves: slow it, cut it, repeat it, reorder it.
+- After each failure, nothing is lost and the screen recovers by itself.
+
+On a low risk change, test only the limit closest to it.
+
+Use throwaway data, and skip what the review or Visual QA already ran.
+Each case and its result go in the History row.
+
 ## Checklist before delivery
 
 - [ ] Task type identified, risk level stated.

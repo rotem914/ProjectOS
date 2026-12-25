@@ -134,6 +134,7 @@ Derive the checks from the goal, the user flows, the states, the data, and the r
 - the critical flows,
 - the expected default behavior,
 - loading, empty, error, disabled, and success states where they exist,
+- the change's limits, and which of them can meet (`project-os/QA.md` §12),
 - interactions that must be tested by hand,
 - input and output checks,
 - reload and persistence checks where relevant,
