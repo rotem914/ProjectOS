@@ -230,6 +230,10 @@ Every completed change records what was checked, concretely, in its History row.
 concrete record is. What the reply says about checks is
 `project-os/Conversations.md`, Report-back sections.
 
+Never interpret a request for a status update or readiness notification as
+urgency. Maintain the original scope, quality standards and review depth
+unless explicitly instructed otherwise. Quality takes priority over speed.
+
 ### 8. Every completed change adds a History row
 
 Every completed change, code or docs, gets the two rows `project-os/History.md`
