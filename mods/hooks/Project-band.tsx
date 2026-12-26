@@ -2779,6 +2779,12 @@ function drawQuestion(
   )
 }
 
+// The gap between the rows of More's buttons. The desktop app makes one cell
+// of it 10 pixels and draws a button about 4 taller than its line on each
+// side, so one cell left the rows 2 apart. 1.6 leaves 8, the gap between two
+// buttons (owner, 2026-12-26: "5-6 more pixels").
+const MORE_ROW_GAP = 1.6
+
 function drawMore(
   table: Table,
   look: Look,
@@ -2804,7 +2810,7 @@ function drawMore(
         alignItems="center"
         justifyContent="flex-end"
         columnGap={1}
-        rowGap={1}
+        rowGap={table.Svg === undefined ? 1 : MORE_ROW_GAP}
         flexGrow={1}
         flexShrink={1}
       >

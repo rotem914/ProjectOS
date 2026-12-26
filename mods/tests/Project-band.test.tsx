@@ -3755,6 +3755,10 @@ describe('the shortcut buttons', () => {
 
     expect((await buttonsOn(ui)).length).toBeGreaterThan(1)
     expect((await ui.findAll({ type: 'Svg' })).map(one => one.props.alt)).not.toContain('Row gap')
+    // Six pixels more between the rows on the desktop, a whole cell elsewhere.
+    expect((await ui.findAll({ type: 'Box' })).map(one => one.props.rowGap).filter(gap => gap !== undefined)).toContain(
+      surface === 'desktop' ? 1.6 : 1,
+    )
     await ui.unmount()
   })
 
