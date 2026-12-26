@@ -2230,7 +2230,7 @@ function planOf(
   const isFillHigh = fill !== null && Math.round(fill) >= FILL_HIGH
   const fillCells =
     (sessionText === '' ? 0 : sessionText.length + 4) +
-    (sessionTime === '' ? 0 : sessionTime.length + 3) +
+    (sessionTime === '' ? 0 : sessionTime.length + TIME_DOT.length) +
     (fillText === '' ? 0 : fillText.length + 4)
   const steps = [
     { isShort: false, hasFast, hasCommit: hasMain, hasUpdate: canUpdate },
@@ -2396,6 +2396,10 @@ const GROUP_GAP_ALT = 'Gap'
 const RING_GAP_PIXELS = 4
 const RING_GAP_SVG = spacerSvg(RING_GAP_PIXELS)
 const RING_GAP_ALT = 'Ring gap'
+// Between the percentage and the time: a middle dot with two spaces on each
+// side (owner, 2026-12-26; one read as tight). They are no-break spaces,
+// since a surface that draws a web page makes two plain ones into one.
+const TIME_DOT = '\u00a0\u00a0\u00b7\u00a0\u00a0'
 
 /** A ring, faint, with an arc from the top filled to `percent` of the way round. */
 /**
@@ -2624,7 +2628,7 @@ function drawRow(table: Table, look: Look, acts: Acts): RenderElement | null {
             )}
             {/* One run of words, so the dot sits evenly between the two
                 (owner, 2026-12-26). */}
-            <Text>{[plan.session, plan.sessionTime].filter(words => words !== '').join(' \u00b7 ')}</Text>
+            <Text>{[plan.session, plan.sessionTime].filter(words => words !== '').join(TIME_DOT)}</Text>
             {table.Svg !== undefined && drawTip(table, sessionTipOf(known.sessionResets, look.now))}
           </Box>
         )}

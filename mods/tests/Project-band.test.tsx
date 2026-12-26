@@ -3680,10 +3680,10 @@ describe('the shortcut buttons', () => {
     const figures = async () =>
       (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).filter(text => /^\d+(%|m$|:\d\dh$)/.test(text))
 
-    expect(await figures()).toEqual(['13% \u00b7 1:01h'])
+    expect(await figures()).toEqual(['13%\u00a0\u00a0\u00b7\u00a0\u00a01:01h'])
     await kit.clock.advance(2 * 60_000)
     await kit.clock.settle()
-    expect(await figures()).toEqual(['13% \u00b7 59m'])
+    expect(await figures()).toEqual(['13%\u00a0\u00a0\u00b7\u00a0\u00a059m'])
 
     kit.world.session = 100
     await endTurn($, kit)
@@ -3701,7 +3701,7 @@ describe('the shortcut buttons', () => {
     kit.world.session = 4
     kit.world.sessionResets = new Date(kit.clock.now() + 290 * 60_000).toISOString()
     await endTurn($, kit)
-    expect(await figures()).toEqual(['4% \u00b7 4:50h'])
+    expect(await figures()).toEqual(['4%\u00a0\u00a0\u00b7\u00a0\u00a04:50h'])
     await ui.unmount()
   })
 
