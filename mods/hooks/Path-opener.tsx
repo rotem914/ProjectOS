@@ -127,27 +127,43 @@ export function openingsOf(path: string, kind: string, boxed: ReadonlySet<string
   ]
 }
 
+type Opener = { argv: string[]; env?: Record<string, string> }
+
 // On Windows, Explorer opens everything: a page in the default browser, a
 // file in its program, a folder in a window. What it opens belongs to Windows
-// and not to Claude, so it outlives this app. The other ways were tried live
-// (2026-12-26): rundll32 opened nothing for a name with %, # or Hebrew
-// letters and reported success, and PowerShell started a program inside
-// Claude's own surroundings. Explorer reads a path with backslashes alone,
-// and its exit code says nothing, so the path is looked for just before.
-async function openPath($: EngineInterface, path: string): Promise<void> {
-  const commands = WINDOWS_PATH.test(path)
-    ? [['explorer.exe', path.replace(/\//g, '\\')]]
-    : [
-        ['xdg-open', path],
-        ['open', path],
+// and not to Claude, so it outlives this app. It is started through
+// PowerShell because a mod's programs start hidden, and an Explorer started
+// hidden opens its folder in a window nobody can see (the owner's first five
+// presses, 2026-12-26); Start-Process asks for a normal window. The path
+// travels beside the command and not in it, so nothing in a name is read as
+// something else. Tried live and dropped: rundll32 opened nothing for a name
+// with %, # or Hebrew letters and reported success, and Invoke-Item started a
+// program inside Claude's own surroundings. Explorer reads backslashes alone,
+// and says nothing about a missing path, so it is looked for just before.
+function openersOf(path: string): Opener[] {
+  return WINDOWS_PATH.test(path)
+    ? [
+        {
+          argv: [
+            'powershell.exe',
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            "Start-Process -FilePath explorer.exe -ArgumentList ('\"' + $env:PATH_TO_OPEN + '\"') -ErrorAction Stop",
+          ],
+          env: { PATH_TO_OPEN: path.replace(/\//g, '\\') },
+        },
       ]
+    : [{ argv: ['xdg-open', path] }, { argv: ['open', path] }]
+}
 
+async function openPath($: EngineInterface, path: string): Promise<void> {
   if (await $.fs.exists(path).catch(() => false)) {
-    for (const argv of commands) {
+    for (const { argv, env } of openersOf(path)) {
       try {
-        const { exitCode } = await $.process.run(argv, { timeoutMs: OPEN_MS })
+        const { exitCode } = await $.process.run(argv, { timeoutMs: OPEN_MS, ...(env === undefined ? {} : { env }) })
 
-        if (exitCode === 0 || argv[0] === 'explorer.exe') {
+        if (exitCode === 0) {
           return
         }
       } catch {

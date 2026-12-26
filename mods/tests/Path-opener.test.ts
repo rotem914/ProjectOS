@@ -92,7 +92,8 @@ describe('what a press can open', () => {
 type Disk = Record<string, 'file' | 'dir'>
 
 const world = (on: On, disk: Disk, code: (program: string) => number | null = () => 0) => {
-  const runs: Array<readonly string[]> = []
+  // The program, and the path handed to it beside its command.
+  const runs: Array<{ argv: readonly string[]; path: string | undefined }> = []
   const toasts: string[] = []
   const texts: Array<{ text: string; isFirst: boolean }> = []
   // The engine resolves a path for the computer it runs on.
@@ -107,7 +108,7 @@ const world = (on: On, disk: Disk, code: (program: string) => number | null = ()
     return kind === undefined ? { deny: 'not there' } : { value: { kind, size: 1, mtimeMs: 0, isLink: false } }
   })
   on('process.run', (_, e) => {
-    runs.push(e.argv)
+    runs.push({ argv: e.argv, path: e.init?.env?.PATH_TO_OPEN })
     const exitCode = code(e.argv[0] ?? '')
 
     return exitCode === null
@@ -144,8 +145,7 @@ const onEachSurface = (name: string, body: ($: Engine, on: On, surface: Surface)
 
 describe('the buttons, through the engine', () => {
   onEachSurface('stand right under the box, and open the page and its folder', async ($, on, surface) => {
-    // Explorer always ends on 1, which is no failure.
-    const { runs, toasts, texts } = world(on, { [PAGE]: 'file', [FOLDER]: 'dir' }, () => 1)
+    const { runs, toasts, texts } = world(on, { [PAGE]: 'file', [FOLDER]: 'dir' })
     const ui = await replyOn($, surface, REPLY)
 
     expect(await ui.drawn()).toMatchObject({
@@ -162,7 +162,11 @@ describe('the buttons, through the engine', () => {
 
     await ui.press({ key: 'open-0-0' })
     await ui.press({ key: 'open-0-1' })
-    expect(runs).toEqual([['explorer.exe', PAGE], ['explorer.exe', FOLDER]])
+    expect(runs.map(run => [run.argv[0], run.path])).toEqual([['powershell.exe', PAGE], ['powershell.exe', FOLDER]])
+    // Asks for a window of its own: a mod's programs start hidden. The path
+    // is never inside the command.
+    expect(runs[1]?.argv.at(-1)).toStartWith('Start-Process -FilePath explorer.exe ')
+    expect(runs[1]?.argv.join(' ')).not.toContain('Lasso')
     expect(toasts).toEqual([])
     await ui.unmount()
   })
@@ -174,7 +178,7 @@ describe('the buttons, through the engine', () => {
     expect(await buttonsOn(ui)).toEqual(['Run the file', 'Open the folder'])
     // Explorer reads backslashes alone.
     await ui.press({ key: 'open-1-0' })
-    expect(runs).toEqual([['explorer.exe', 'C:\\2\\']])
+    expect(runs.map(run => run.path)).toEqual(['C:\\2\\'])
     await ui.unmount()
   })
 
@@ -219,7 +223,7 @@ describe('the buttons, through the engine', () => {
     const ui = await replyOn($, 'desktop', box(page))
 
     await ui.press({ key: 'open-0-0' })
-    expect(runs.map(run => run[0])).toEqual(['xdg-open', 'open'])
+    expect(runs.map(run => run.argv[0])).toEqual(['xdg-open', 'open'])
     expect(toasts).toEqual([])
     isBroken = true
     await ui.press({ key: 'open-0-0' })
