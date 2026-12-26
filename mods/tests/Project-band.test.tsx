@@ -3690,12 +3690,40 @@ describe('the shortcut buttons', () => {
     await endTurn($, kit)
     expect(await figures()).toEqual(['59m'])
 
-    // Past the reset the time is gone, never negative.
+    // Past the reset the time is gone and the ring reads 0, with no reply
+    // needed (owner, 2026-12-26).
     kit.world.session = 13
     await endTurn($, kit)
     await kit.clock.advance(60 * 60_000)
     await kit.clock.settle()
-    expect(await figures()).toEqual(['13%'])
+    expect(await figures()).toEqual(['0%'])
+
+    // A reply in the new window brings its own reading.
+    kit.world.session = 4
+    kit.world.sessionResets = new Date(kit.clock.now() + 290 * 60_000).toISOString()
+    await endTurn($, kit)
+    expect(await figures()).toEqual(['4%', '4:50h'])
+    await ui.unmount()
+  })
+
+  // The usage is the account's: a conversation left idle must not say 0 while
+  // another one is already using the new window.
+  onEachSurface('past the reset, a newer reading from another conversation comes first', async ($, on, surface) => {
+    const kit = install(on, {
+      changed: 2,
+      session: 90,
+      stored: {
+        'session-window': { percent: 30, at: startOfTime - 60_000, resetsAt: new Date(startOfTime + 200 * 60_000).toISOString() },
+      },
+    })
+
+    kit.world.sessionResets = new Date(kit.clock.now() - 60_000).toISOString()
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+
+    expect(await ui.find({ type: 'Text', text: '30%' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: '90%' })).toBeFalsy()
     await ui.unmount()
   })
 

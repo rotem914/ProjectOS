@@ -169,7 +169,8 @@ the groups.
 Resting the pointer on the dot or the ring shows its name above the bar:
 `Local server`, `Usage limit`; the ring's adds when the window resets, as
 `Usage limit · Resets 1hr, 20m · 23:40`. At 100 the time stands
-alone, `1:20h`. It is absent off a subscription, and keeps its last
+alone, `1:20h`, and once the reset
+has passed the ring reads 0%. It is absent off a subscription, and keeps its last
 reading, from any window, until a new one lands or five hours pass. How full
 the conversation is shows only in the terminal, orange from 80, since the
 desktop app draws a meter of its own; there the two stand behind the letters

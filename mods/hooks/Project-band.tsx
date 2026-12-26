@@ -3875,11 +3875,21 @@ function asSessionWindow(value: unknown): SessionWindowKept | null {
     : null
 }
 
-/** The window's reading to show: the reported one, else the kept one while it is fresh. */
+// True once the window a reading speaks of has reset.
+const isWindowOver = ({ resetsAt }: SessionWindow, now: number): boolean =>
+  typeof resetsAt === 'string' && Date.parse(resetsAt) <= now
+
+/**
+ * The window's reading to show: the reported one, else the kept one while it
+ * is fresh. A conversation left idle goes on reporting a window that has
+ * reset, so then a newer reading another window kept comes first.
+ */
 async function sessionWindowShown($: Dollar, reported: SessionWindow | null): Promise<SessionWindow | null> {
   try {
-    if (reported !== null) {
-      await $.store.set(SESSION_WINDOW_KEY, { ...reported, at: await $.clock.now() })
+    const now = await $.clock.now()
+
+    if (reported !== null && !isWindowOver(reported, now)) {
+      await $.store.set(SESSION_WINDOW_KEY, { ...reported, at: now })
 
       return reported
     }
@@ -3887,12 +3897,12 @@ async function sessionWindowShown($: Dollar, reported: SessionWindow | null): Pr
     const kept = asSessionWindow(await $.store.get(SESSION_WINDOW_KEY))
 
     if (kept === null) {
-      return null
+      return reported
     }
 
-    const age = (await $.clock.now()) - kept.at
+    const age = now - kept.at
 
-    return age >= 0 && age < SESSION_WINDOW_MS ? { percent: kept.percent, resetsAt: kept.resetsAt } : null
+    return age >= 0 && age < SESSION_WINDOW_MS ? { percent: kept.percent, resetsAt: kept.resetsAt } : reported
   } catch (error) {
     note($, 'keeping the window\'s reading failed', error)
 
@@ -3900,7 +3910,8 @@ async function sessionWindowShown($: Dollar, reported: SessionWindow | null): Pr
   }
 }
 
-// The facts a window's reading writes: its percentage, its reset time, and,
+// The facts a window's reading writes: its percentage, which is 0 once that
+// window has reset (owner, 2026-12-26), its reset time, and,
 // while a reset time is known, the minute, so the row draws each minute and
 // the card's time left stays true.
 async function sessionFacts(
@@ -3908,11 +3919,12 @@ async function sessionFacts(
   shown: SessionWindow | null,
 ): Promise<Pick<ProjectBandFacts, 'session' | 'sessionResets' | 'minute'>> {
   const resetsAt = shown?.resetsAt ?? null
+  const now = await $.clock.now()
 
   return {
-    session: shown?.percent ?? null,
+    session: shown === null ? null : isWindowOver(shown, now) ? 0 : shown.percent,
     sessionResets: resetsAt,
-    ...(resetsAt === null ? {} : { minute: Math.floor((await $.clock.now()) / 60_000) }),
+    ...(resetsAt === null ? {} : { minute: Math.floor(now / 60_000) }),
   }
 }
 
