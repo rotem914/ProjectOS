@@ -115,7 +115,7 @@ A plan's points open on `Decision:`, never on `Finding:`, whatever rule 10 lists
 
 Under each copy box holding an address, one link opens it.
 Its words say what it opens, and the full address stays in the box.
-A file path keeps its copy box alone.
+A file path gets two copy boxes, the file's and its folder's, and no link.
 
 ### 30 · A build is offered with its setup
 
