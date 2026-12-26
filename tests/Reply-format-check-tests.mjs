@@ -517,6 +517,110 @@ test('rule 8: the assistant\'s own "and pick", a lead-in question and a quoted q
   }
 });
 
+// "The Say words close the reply" (owner, 2026-12-26). The number is read from
+// the rules, so a kit that adds a rule above it needs no change here.
+const SAY_RULE = /^### (\d+) \u00b7 The Say words close the reply$/m.exec(kitRules('Conversations-2.md'))?.[1];
+const early = (reply, options) => flags(reply, `Rule ${SAY_RULE} (the Say words`, options);
+const sayPoint = (i, fix) =>
+  `----\n**${i} \u00b7 Point ${i}**\n\n**Finding:**\nIt opens off screen.\n\n**Proposal:**\n${fix}\n\n**Your workflow:**\nNo change.`;
+
+test('say: a word inside a point, with the rest still to read, is early', () => {
+  const inside = `----\n# Checked\n\n${sayPoint(12, 'Keep it on the screen.\nSay \`bubble\` and I fix it.')}\n\n${sayPoint(13, 'Name the widget too.')}`;
+  const next = '----\n# Next\n\n1) Press the reload arrow.\n\n```\nchrome://extensions\n```\n\n2) Say `Go commit` once it works.';
+  const r = check(`${inside}\n\n${next}`);
+
+  assert.match(r.note, new RegExp(`^Rule ${SAY_RULE} \\(the Say words close the reply\\)`, 'm'));
+  assert.match(r.note, / {2}- Say `bubble` and I fix it\./);
+  assert.doesNotMatch(r.note, /Go commit/, 'the word that does close the reply is not named');
+});
+
+test('say: the same words gathered at the end are clean', () => {
+  const points = `----\n# Checked\n\n${sayPoint(12, 'Keep it on the screen.')}\n\n${sayPoint(13, 'Name the widget too.')}`;
+  const next = '----\n# Next\n\n1) Say `bubble` and it stays on the screen, point 12.\n\n2) Say `widget` and every part names its widget, point 13.\n\n3) Say `Go commit` once it works.';
+
+  assert.equal(check(`${points}\n\n${next}`).note, '');
+});
+
+test('say: a line, a heading or a box after the word is something left to read', () => {
+  for (const after of ['It takes a minute.', '----\n# Next\n\nNothing else.', '```\nhttps://example.com/\n```', '- One more thing.', '> A quoted line.']) {
+    assert.equal(early(`The page saves now.\n\nSay \`Build\` and I start.\n\n${after}`), true, after);
+  }
+});
+
+test('say: another word, the setup above it, gaps, dividers and a mode footer may follow', () => {
+  for (const close of [
+    '1) Say `Fix` and I fix it.\n\n2) Say `Drop` and it goes.',
+    'Say `Fix` and I fix it.\n\n&nbsp;\n\nOr say `Drop` and it goes.',
+    '1) Say `Fix` and I fix it.\n\n**Setup:**\nStay on Opus, ultracode not needed.\nTwo small parts.\n\n2) Say `Build` and I start.',
+    'Say `Fix` and I fix it.\n\n----\n\nFast mode on',
+    'Restart the app, and say `Go commit` once it looks right.',
+    '**Say `Fix`** and I fix it.\n\n',
+    '1) Say `Approve` and it stays.\n\n2) Or send your version.',
+    '1) Say `Fix` and I fix it.\n\n2) Say `Update rule, Hebrew headings` to translate them too.',
+    '1) Start the server and say `Server up`.\n\n2) Or tell me to go on without it.',
+    '1) Say `Fix`\nThe header stops covering the title.\n\n2) Say `Go commit`\nIt stays as it is.',
+  ]) {
+    assert.equal(early(`The page saves now.\n\n${close}`), false, close);
+  }
+});
+
+test('say: every way of asking is read, and speaking of a word asks nothing', () => {
+  const rest = '\n\nThe page saves now.';
+
+  for (const ask of ['Say `Fix` and I fix it.', '1) Say `Fix` and I fix it.', '- Say `Fix` and I fix it.', '**Say `Fix`** and I fix it.', 'It breaks. Say GO and I fix it.', 'Open it, then say `Fix` here.', 'You can say `Fix` any time.']) {
+    assert.equal(early(`${ask}${rest}`), true, ask);
+  }
+  for (const other of ['When you say `Go commit`, the checks run.', 'The rule ends on Say `Approve` there.', 'I would say the first one.', 'Say the word and I start.', 'They say CSS is hard.', '> Say `Fix` and I fix it.', '```\nSay `Fix` and I fix it.\n```']) {
+    assert.equal(early(`${other}${rest}`), false, other);
+  }
+});
+
+test('say: a numbered point that tells first and asks after is still a point', () => {
+  for (const list of ['1) The header overlaps. Say `Header` and I fix it.\n\n2) The footer loads late.', '1) The header overlaps: say `Header`.\n\n2) The footer loads late.', 'Say `Header` and I fix it.\n\n1) The header overlaps.\n\n2) The footer loads late.', '1) Say `Header` and I fix it.\nThe header overlaps.\n\nThe footer loads late.', 'Say `Header` and I fix it.\nThe footer loads late.']) {
+    assert.equal(early(list), true, list);
+  }
+});
+
+test('say: a Hebrew reply is read by its own verbs', () => {
+  const rest = '\n\n\u05d4\u05d3\u05e3 \u05e0\u05e9\u05de\u05e8.';
+
+  for (const verb of ['\u05ea\u05d2\u05d9\u05d3', '\u05ea\u05d2\u05d9\u05d3\u05d9', '\u05ea\u05db\u05ea\u05d5\u05d1', '\u05db\u05ea\u05d5\u05d1', '\u05ea\u05e7\u05dc\u05d9\u05d3']) {
+    assert.equal(early(`${verb} \`fix\` \u05d5\u05d0\u05ea\u05e7\u05df.${rest}`), true, verb);
+    assert.equal(early(`\u05d4\u05d3\u05e3 \u05e0\u05e9\u05de\u05e8.\n\n${verb} \`fix\` \u05d5\u05d0\u05ea\u05e7\u05df.`), false, `${verb} last`);
+  }
+  // "Or say", and "on the button it is written", which asks nothing.
+  assert.equal(early(`\u05d0\u05d5 \u05ea\u05d2\u05d9\u05d3 \`drop\`.${rest}`), true);
+  assert.equal(early(`\u05d1\u05db\u05e4\u05ea\u05d5\u05e8 \u05db\u05ea\u05d5\u05d1 \`Submit\`.${rest}`), false);
+});
+
+test('say: the FAST MODE offer may close the reply, and the install\'s report keeps its own order', () => {
+  const claude = fs.readFileSync(path.join(KIT, 'CLAUDE.md'), 'utf8');
+  const offer = /(?:^> ?.*\n)*^> Say FAST ON.*\n(?:^> ?.*\n?)*/m.exec(claude)[0].trim();
+
+  assert.equal(early(`The button is 4 pixels lower.\n\nSay \`Go commit\` once it looks right.\n\n${offer}`), false);
+
+  const steps = fs.readFileSync(path.join(KIT, 'Installation.md'), 'utf8');
+
+  assert.match(steps, /Say Go commit in that new session, not this one\./);
+
+  const report = '----\n# Rules not enforced\n\nThen start a new session.\nSay `Go commit` in that new session, not this one.\n\n----\n# What was set\n\nThe name.\n\n----\n# Waiting on you\n\nNothing is waiting on you.';
+
+  assert.equal(early(report), false);
+  assert.equal(early(report.replace('# Waiting on you', '# Next')), true, 'only the install\'s own report');
+});
+
+test('say: a project whose rules do not hold the sentence is not judged by it, and another number is named as its own', () => {
+  const second = filled(kitRules('Conversations-2.md'));
+  const reply = 'Say `Fix` and I fix it.\n\nThe page saves now.';
+  const older = project({ second: second.slice(0, second.indexOf(`### ${SAY_RULE} `)) });
+
+  assert.equal(check(reply, { root: older }).note, '');
+
+  const renumbered = project({ second: second.replace(`### ${SAY_RULE} `, '### 47 ') });
+
+  assert.equal(flags(reply, 'Rule 47 (the Say words', { root: renumbered }), true);
+});
+
 test('rule 12: a full path on macOS or Linux is whole', () => {
   const names = projectNames('/Users/alex/code/northwind');
 

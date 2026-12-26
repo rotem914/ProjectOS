@@ -362,9 +362,10 @@ before the check above. It reads the reply that ended the turn against
 rules a script can test without judgment: the reply language when it is
 English, the line ceiling and the words in a line (rule 1), a divider above
 every `# H1` (rule 3) and above every bold point headline (rule 10), one
-sentence per line (rule 5), two asks as two numbered items (rule 8), and a
-link or a path in full inside a fence (rule 12). Every other rule needs
-judgment, and stays the assistant's.
+sentence per line (rule 5), two asks as two numbered items (rule 8), a link
+or a path in full inside a fence (rule 12), and every Say word at the end of
+the reply (rule 31). Every other rule needs judgment, and stays the
+assistant's.
 
 - **It warns, it never blocks.** The owner has already read the reply, and a
   forced rewrite would show the same answer twice. It leaves a note, and the

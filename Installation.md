@@ -1132,7 +1132,9 @@ same exemption is written into Conversations.md, so the two cannot disagree.
 Sections, in this order. On a refused install, section 4 becomes "# Rules not
 enforced" and moves to the top. The owner's questions come LAST, as
 Conversations.md rule 13 requires of every reply: placed fourth of six, they
-were read past and left unanswered (review 2026-09-28).
+were read past and left unanswered (review 2026-09-28). A phrase the fixed
+blocks below give for the next session stays in its block, whatever
+Conversations-2.md rule 31 says of Say words: it is no answer to this report.
 
 1. **What was set.** Each value, and where it came from: the repo, or the
    owner's answer. The first line is the kit commit the files came from, the

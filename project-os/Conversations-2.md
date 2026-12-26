@@ -136,3 +136,11 @@ Moving all your content is hard to undo.
 
 Say `Build` and I start.
 ~~~
+
+### 31 · The Say words close the reply
+
+Every Say word stands at the very end, after everything there is to read.
+Never inside a point: its Proposal says what to do, and the word waits.
+In a sectioned reply they sit under Next, numbered.
+Each line says what the word does, and for which point.
+Nothing follows them, a mode's footer aside.

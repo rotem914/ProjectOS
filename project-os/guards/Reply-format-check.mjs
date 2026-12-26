@@ -35,6 +35,7 @@
 //   - a divider above every bold point headline of a stacked list
 //   - one sentence per line
 //   - two asks in the closing section as a numbered list
+//   - every Say word at the end of the reply, with nothing left to read after it
 //   - a link or a path written in full, inside a fence; in prose too when the
 //     project's rule says even a name in backticks is written in full
 // Every other rule needs judgment, and stays the assistant's.
@@ -200,6 +201,7 @@ export function readReplyRules(text) {
 
       return asks ? { ...asks, labels } : null;
     })(),
+    sayLast: find(text, /\bEvery Say word stands at the very end\b/i),
     fullPaths:
       paths || routes
         ? {
@@ -642,6 +644,85 @@ export function unnumberedAsks({ lines, skipped }, labels = DEFAULT_LABELS) {
     : null;
 }
 
+// "The Say words close the reply" (owner, 2026-12-26): a findings list gave
+// each point's word inside the point, with the rest of the reply still to
+// read, and an owner decides once it is all read.
+//
+// A Say word is what the row above the message box turns into a button: a word
+// in backticks after "say", or one in capitals, and in a Hebrew reply the same
+// after its own verbs. It asks where it opens a clause, so "when you say
+// `Go commit`" asks nothing, and neither does one inside a quoted line.
+// Anything left to read after an ask breaks the rule: a line, a heading, a
+// box. The setup of a build offer stands right above its own word, a mode's
+// footer closes every reply in the mode, and the FAST MODE offer closes the
+// reply it is made in, so those three do not count. Neither does another item
+// of the closing list the ask opens, such as "2) Or send your version", nor a
+// line glued under an item, which explains it. An item that tells the owner
+// something first, and asks after it, is a point and opens no such list. The
+// install's closing report keeps the order Installation.md gives it.
+const SAID = '(?:`[^`\\n]+`|[A-Z]{2,}\\b)';
+const SAY_HEBREW =
+  '(?<!\\p{L})(?:\u05ea\u05d2\u05d9\u05d3\u05d9?|\u05d0\u05de\u05d5\u05e8|\u05ea\u05d0\u05de\u05e8|' +
+  '\u05ea?\u05db\u05ea\u05d5\u05d1|\u05d4\u05e7\u05dc\u05d3|\u05ea\u05e7\u05dc\u05d9\u05d3)';
+// The words that open a clause, the Hebrew ones "or", "and then", "simply" and
+// "only". One of the Hebrew verbs also means "it is written", so a verb in the
+// middle of a sentence is never an ask.
+const OPENS_CLAUSE =
+  '(^|[.!?:;,]\\s+|(?<!\\p{L})(?:and|or|then|just|please|simply|can|' +
+  '\u05d0\u05d5|\u05d5\u05d0\u05d6|\u05e4\u05e9\u05d5\u05d8|\u05e8\u05e7)\\s+)';
+const SAY_WORD = new RegExp(`(?:\\b[Ss]ay|${SAY_HEBREW})\\s+${SAID}`, 'u');
+const SAY_ASK = new RegExp(`${OPENS_CLAUSE}(?:[Ss]ay|${SAY_HEBREW})\\s+${SAID}`, 'u');
+const LIST_ITEM = /^\d{1,3}[.)]\s+\S/;
+
+/** The asks for a Say word that have something to read after them. */
+export function sayBeforeTheEnd(view) {
+  if (isInstallReport(view)) return [];
+
+  const { lines, fenced, skipped } = view;
+  const setup = setupRows(view);
+  const inItem = [];
+
+  lines.forEach((line, i) => {
+    const t = line.trim();
+
+    inItem.push(!skipped[i] && !isScaffold(t) && !t.startsWith('>') && (LIST_ITEM.test(t) || (inItem[i - 1] ?? false)));
+  });
+
+  const early = [];
+  let hasMore = false;
+  let hasItem = false;
+
+  // From the end up: an ask with something to read below it came too early.
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const t = lines[i].trim();
+
+    if (fenced[i]) {
+      hasMore = true;
+      continue;
+    }
+
+    if (skipped[i] || t === '' || isGap(t) || isDivider(t) || setup.has(i)) continue;
+    if (FAST_FOOTER.test(t) || CONVERSATION_FOOTER.test(t)) continue;
+
+    if (t.startsWith('>') || !SAY_WORD.test(t)) {
+      if (inItem[i]) hasItem = true;
+      else hasMore = true;
+      continue;
+    }
+
+    const words = t.replace(LIST_MARKER, '').replace(/^[*_]+/, '');
+    const ask = SAY_ASK.exec(words);
+
+    if (ask === null) continue;
+
+    const isChoice = LIST_ITEM.test(t) && !/[.!?:]\s/.test(words.slice(0, ask.index) + ask[1]);
+
+    if (hasMore || (hasItem && !isChoice)) early.unshift(t);
+  }
+
+  return early;
+}
+
 // Rule 12. A route alone (`/admin/users`), a host without its scheme
 // (`localhost:3000/x`, `example.com/x`), or a path relative to the project
 // (`src/app.js`, `.tmp/x`, `~/x`) is half of what the owner needs. A full path
@@ -805,6 +886,18 @@ export function noteFor(reply, asked, rules, context) {
         `${ruleName(rules.numberedAsks.number)} (two asks are two numbered items), the closing section asks ${bad.asks} ` +
           `things in one run of text, and the second gets buried:\n${listed(bad.sample)}\n` +
           'Next reply: one numbered line per ask.',
+      );
+    }
+  }
+
+  if (rules.sayLast) {
+    const bad = sayBeforeTheEnd(view);
+
+    if (bad.length) {
+      parts.push(
+        `${ruleName(rules.sayLast.number)} (the Say words close the reply), these stand before the end, with more to ` +
+          `read after them. The owner reads it all first, and only then decides:\n${listed(bad)}\n` +
+          'Next reply: every Say word last, each line saying what its word does and for which point.',
       );
     }
   }
