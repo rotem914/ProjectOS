@@ -526,22 +526,22 @@ test('rule 8: the assistant\'s own "and pick", a lead-in question and a quoted q
   const spread = [
     '----', '', '**1 \u00b7 Phone visits lose their time**', '',
     '**Finding:**', '', 'Only one source was checked before.', '', 'Three in four get zero.', '',
-    '**Proposal:**', '', 'Prove it on a phone first.', '', '**Your workflow:**', '', 'Open one link.',
+    '**Proposal:**', '', 'Prove it on a phone first.', '', '**Effect on workflow:**', '', 'Open one link.',
   ].join('\n');
   const tight = [
     '----', '**1 \u00b7 Phone visits lose their time**', '',
     '**Finding:**', 'Only one source was checked before.', 'Three in four get zero.', '',
-    '**Proposal:**', 'Prove it on a phone first.', '', '**Your workflow:**', 'Open one link.',
+    '**Proposal:**', 'Prove it on a phone first.', '', '**Effect on workflow:**', 'Open one link.',
   ].join('\n');
   const block = (finding, proposal = 'Prove it on a phone first.') =>
-    `----\n**1 \u00b7 A point**\n\n**Finding:**\n${finding}\n\n**Proposal:**\n${proposal}\n\n**Your workflow:**\nNo change.`;
+    `----\n**1 \u00b7 A point**\n\n**Finding:**\n${finding}\n\n**Proposal:**\n${proposal}\n\n**Effect on workflow:**\nNo change.`;
 
   test('labels: a point with a blank line between every two lines is spread out', () => {
     const r = check(spread);
 
     assert.match(r.note, new RegExp(`^Rule ${LABEL_RULE} \\(a label's lines stand right under it\\)`, 'm'));
     assert.match(r.note, / {2}- Finding: a blank line stands above "Only one source was checked before\."/);
-    assert.equal(loose(spread.replace(/\*\*(Finding|Proposal|Your workflow):\*\*/g, '$1:')), true, 'plain labels too');
+    assert.equal(loose(spread.replace(/\*\*(Finding|Proposal|Effect on workflow):\*\*/g, '$1:')), true, 'plain labels too');
     assert.equal(loose(spread.replace(/\n\n/g, '\n\n&nbsp;\n\n')), true, 'a gap line is a gap');
   });
 
@@ -560,7 +560,7 @@ test('rule 8: the assistant\'s own "and pick", a lead-in question and a quoted q
       block('It reads two ways.', 'Add one sentence.\n\n**Rule 10**\nOne line.\n\nAnother line.'),
       block('Run this:\n\n```\nnpm run check\n```\n\nIt goes red.'),
       block('Three pages lose it.\n\n- The first.\n- The second.'),
-      '----\n**1 \u00b7 A point**\n\n**Finding:**\n\n```\nnpm run check\n```\n\n**Proposal:**\n\n- Fix it.\n\n**Your workflow:**\nNo change.',
+      '----\n**1 \u00b7 A point**\n\n**Finding:**\n\n```\nnpm run check\n```\n\n**Proposal:**\n\n- Fix it.\n\n**Effect on workflow:**\nNo change.',
       `${tight}\n\nThe phone surprised me most.\n\n----\n# Next\n\nSay \`Fix\` and I fix it.`,
       `${tight}\n\n**2 \u00b7 The next point**`,
     ]) {
@@ -588,7 +588,7 @@ test('rule 8: the assistant\'s own "and pick", a lead-in question and a quoted q
 const SAY_RULE = /^### (\d+) \u00b7 The Say words close the reply$/m.exec(kitRules('Conversations-2.md'))?.[1];
 const early = (reply, options) => flags(reply, `Rule ${SAY_RULE} (the Say words`, options);
 const sayPoint = (i, fix) =>
-  `----\n**${i} \u00b7 Point ${i}**\n\n**Finding:**\nIt opens off screen.\n\n**Proposal:**\n${fix}\n\n**Your workflow:**\nNo change.`;
+  `----\n**${i} \u00b7 Point ${i}**\n\n**Finding:**\nIt opens off screen.\n\n**Proposal:**\n${fix}\n\n**Effect on workflow:**\nNo change.`;
 
 test('say: a word inside a point, with the rest still to read, is early', () => {
   const inside = `----\n# Checked\n\n${sayPoint(12, 'Keep it on the screen.\nSay \`bubble\` and I fix it.')}\n\n${sayPoint(13, 'Name the widget too.')}`;

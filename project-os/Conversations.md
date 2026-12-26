@@ -240,7 +240,7 @@ Renaming is safe.
 In a list of findings, never pack a point into a paragraph.
 Give EVERY point, numbered or not, a **bold** headline with `----` above it.
 Under it, in full and never trimmed: `Finding:`, `Proposal:`,
-`Your workflow:`, each label alone on its line, one sentence per line below.
+`Effect on workflow:`, each label alone on its line, one sentence per line below.
 `Proposal:` says what to do and how it plays out, together.
 Same-topic points number the headline (`1 ·`), never a Markdown `1.` item.
 The install's two messages keep the one-line Problems shape `Installation.md` gives them.
@@ -259,7 +259,7 @@ Proposal:
 Pick one meaning and label it.
 Everyone then reads the column the same way.
 
-Your workflow:
+Effect on workflow:
 No change for you.
 
 ----
@@ -272,7 +272,7 @@ Proposal:
 A thin bar beside it.
 Progress is then scannable at a glance.
 
-Your workflow:
+Effect on workflow:
 No change for you.
 ~~~
 

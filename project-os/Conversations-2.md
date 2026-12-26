@@ -110,7 +110,7 @@ A need, a goal or a piece not built yet is never a problem.
 `Status:` opens a point that says where a piece of work stands.
 `Decision:` opens a point that waits on the owner's call, and names that call.
 A plan's points open on `Decision:`, never on `Finding:`, whatever rule 10 lists.
-`Proposal:` and `Your workflow:` follow as before.
+`Proposal:` and `Effect on workflow:` follow as before.
 
 ### 29 · An address gets an open line
 
