@@ -1,5 +1,4 @@
-// Path-opener.tsx: buttons under a reply that gives a path, that open the file
-// and its folder.
+// Path-opener.tsx: buttons under a path, that open the file and its folder.
 //
 // WHY. A web address in a reply gets a link under its copy box, and the
 // desktop app sends it to the browser. A path does not: the app sends only
@@ -10,18 +9,24 @@
 // 2026-12-26, two asks).
 //
 // WHAT IT DOES. Where a reply holds a copy box with one path to something
-// that is on this disk, its buttons stand under the reply: a page opens in the
-// browser, a file in its own program, a program runs, a folder opens, and
-// every file has its folder beside it. A folder the reply gives a box of its
-// own is not offered twice. With more than one file, each row says its name.
+// that is on this disk, its buttons stand right under that box: a page opens
+// in the browser, a file in its own program, a program runs, a folder opens,
+// and every file has its folder beside it. When the reply gives that folder a
+// box of its own, the folder's button stands there and not twice.
 //
-// WHY UNDER THE REPLY AND NOT UNDER THE BOX. They stood right under the box
-// at first, with the reply cut there and each piece drawn by Claude Code. The
-// desktop app drew the first piece alone, so every word after the first box
-// was gone from the screen, in every project, for half a day (owner,
-// 2026-12-26). The documentation shows Claude Code's drawing placed once,
-// with a mod's elements before or after it, and nothing more. So the reply is
-// drawn whole, exactly as it came, and nothing here may cut or rewrite it.
+// HOW A REPLY IS CUT. The desktop app has one place in a drawing for its own
+// piece of a reply and fills it with the first it meets: a second one, and
+// all its words, are never drawn (read in its code 2026-12-26, after half a
+// day of replies ending at their first box). So exactly one piece is the
+// app's own and the others are Markdown elements, which the app draws in the
+// same type and sizes. A Markdown piece cannot open a link to a place in the
+// app, holds 10,000 characters at most, and starts at the edge where a
+// reply's words sit 4 pixels in. So the app's place goes to the piece that
+// needs it, the 4 pixels are added, and a reply that cannot be cut without a
+// loss is drawn whole, its buttons after it, as on every other surface.
+//
+// WHAT CUTTING COSTS. The app takes its own piece for the reply's text, so
+// its copy button and its search see that piece alone.
 //
 // WHAT IT LEAVES ALONE. A box of several lines (code, a list), a path in a
 // sentence, a path that is not there, and a path to another computer
@@ -30,20 +35,34 @@
 // is not what its button would say. Anything that fails draws the reply as it
 // came.
 
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, RenderElement } from 'claude-code'
 
 const OPEN_MS = 15_000
 const LONG_TOAST_MS = 8_000
 
-// The gap between the reply and its buttons (owner, 2026-12-26: 10 pixels, they
+// The gap between the box and its buttons (owner, 2026-12-26: 10 pixels, they
 // stood stuck together). A margin comes in whole cells and an empty drawing
 // is drawn with no size, so it is one transparent rectangle, as the row above
 // the message box does it. The terminal has no pictures and keeps none.
 const GAP_PIXELS = 10
-const GAP_SVG =
-  `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="${GAP_PIXELS}" viewBox="0 0 8 ${GAP_PIXELS}">` +
-  `<rect width="8" height="${GAP_PIXELS}" fill="#000000" fill-opacity="0"/>` +
+// The app's own gaps between the parts of a reply, at its 15-pixel type: 11
+// before a paragraph or a box, 23 before a divider or a heading.
+const FLOW_PIXELS = 11
+const BREAK_PIXELS = 23
+const INDENT_PIXELS = 4
+const spacer = (width: number, height: number): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+  `<rect width="${width}" height="${height}" fill="#000000" fill-opacity="0"/>` +
   '</svg>'
+
+const MARKDOWN_MAX = 10_000
+// What a Markdown piece would lose: a link to a place in the app, a diagram.
+const APP_LINK = /\]\((?!https?:)[^)\s]+/g
+const APP_DRAWING = /^ {0,3}(?:`{3,}|~{3,})\s*mermaid\b/m
+// A path in backticks, which the app's own piece makes pressable.
+const PATH_WORD = /`(?:[A-Za-z]:[\\/]|[\w.-]+\/)[^`\n]*`/g
+const OPENS_ON_BREAK = /^\s*(?:-{3,}|\*{3,}|#{1,6}\s)/
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/
 
 const PAGE = /\.html?$/i
 const PROGRAM = /\.(?:exe|msi)$/i
@@ -57,36 +76,83 @@ const WINDOWS_PATH = /^[A-Za-z]:/
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})([^`]*)$/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/
 
-/** The paths a reply gives, each alone in a copy box, in order and once. */
-export function pathsIn(text: string): string[] {
-  const paths: string[] = []
-  let held: string[] = []
-  let mark: string | null = null
+/** A piece of a reply: its words, then the copy box that closes it. */
+export type ReplyPiece = { words: string; box: string; path: string | null }
 
-  for (const line of text.split(/\r?\n/)) {
-    if (mark === null) {
-      mark = FENCE_OPEN.exec(line)?.[1] ?? null
-      held = []
+/** The reply cut after each copy box that holds one path and nothing else. */
+export function piecesOf(text: string): ReplyPiece[] {
+  const lines = text.split(/\r?\n/)
+  const pieces: ReplyPiece[] = []
+  let from = 0
+  let open: { mark: string; at: number } | null = null
+
+  for (const [at, line] of lines.entries()) {
+    if (open === null) {
+      const mark = FENCE_OPEN.exec(line)?.[1]
+
+      open = mark === undefined ? null : { mark, at }
       continue
     }
 
     const closing = FENCE_CLOSE.exec(line)?.[1]
 
-    if (closing === undefined || closing[0] !== mark[0] || closing.length < mark.length) {
-      held.push(line.trim())
+    if (closing === undefined || closing[0] !== open.mark[0] || closing.length < open.mark.length) {
       continue
     }
 
-    const [path = '', ...others] = held.filter(one => one !== '')
+    const [path = '', ...others] = lines
+      .slice(open.at + 1, at)
+      .map(one => one.trim())
+      .filter(one => one !== '')
 
-    mark = null
-
-    if (others.length === 0 && PATH.test(path) && !paths.some(one => plain(one) === plain(path))) {
-      paths.push(path)
+    if (others.length === 0 && PATH.test(path)) {
+      pieces.push({
+        words: lines.slice(from, open.at).join('\n'),
+        box: lines.slice(open.at, at + 1).join('\n'),
+        path,
+      })
+      from = at + 1
     }
+
+    open = null
   }
 
-  return paths
+  const rest = lines.slice(from).join('\n')
+
+  if (rest.trim() !== '' || pieces.length === 0) {
+    pieces.push({ words: rest, box: '', path: null })
+  }
+
+  return pieces
+}
+
+const textOf = ({ words, box }: ReplyPiece): string => [words, box].filter(one => one !== '').join('\n')
+
+/**
+ * Which piece the app itself draws, or null when the reply cannot be cut: the
+ * one a Markdown piece would harm, else the one with the most paths in its
+ * words, else the longest.
+ */
+export function appPieceOf(pieces: readonly ReplyPiece[]): number | null {
+  const texts = pieces.map(textOf)
+  const inWords = texts.map(text => text.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1.*$/gm, ''))
+  const bound = texts.flatMap((text, at) =>
+    text.length > MARKDOWN_MAX ||
+    CONTROL.test(text) ||
+    APP_DRAWING.test(text) ||
+    ((inWords[at] ?? '').replace(/`[^`\n]*`/g, '').match(APP_LINK) ?? []).length > 0
+      ? [at]
+      : [],
+  )
+
+  if (bound.length > 1) {
+    return null
+  }
+
+  const weight = (at: number): number =>
+    ((inWords[at] ?? '').match(PATH_WORD) ?? []).length * MARKDOWN_MAX * 10 + (texts[at] ?? '').length
+
+  return bound[0] ?? texts.reduce((best, _text, at) => (weight(at) > weight(best) ? at : best), 0)
 }
 
 /** The folder a path sits in, a drive or a root kept whole. */
@@ -179,47 +245,136 @@ const nameOf = (path: string): string => path.split(/[\\/]/).filter(one => one !
 
 export function registerPathOpener(on: On): void {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    const reply = await next(e)
-    const paths = pathsIn(e.props.text)
+    const cut = piecesOf(e.props.text)
 
-    if (paths.length === 0) {
-      return reply
+    if (cut.every(piece => piece.path === null)) {
+      return next(e)
     }
 
-    const found = (
-      await Promise.all(
-        paths.map(path => $.fs.stat(path).then(({ kind }) => ({ path, kind: kind as string }), () => null)),
-      )
-    ).filter(one => one !== null)
-    // A folder is a row of its own only when no file's row opens it already.
-    const beside = new Set(found.filter(one => one.kind !== 'dir').map(one => plain(folderOf(one.path))))
-    const rows = found.filter(one => one.kind !== 'dir' || !beside.has(plain(one.path)))
+    const kinds = new Map<string, string>()
 
-    if (rows.length === 0) {
-      return reply
+    await Promise.all(
+      cut.map(({ path }) =>
+        path === null
+          ? null
+          : $.fs.stat(path).then(
+              ({ kind }) => void kinds.set(path, kind),
+              () => null,
+            ),
+      ),
+    )
+
+    if (kinds.size === 0) {
+      return next(e)
     }
 
     const table = $.ui.resolve(e)
     const { Box, Button, Text } = table
-    const Svg = e.surface !== 'terminal' && 'Svg' in table ? table.Svg : undefined
+    const buttonsOf = (openings: Opening[], at: number, name = ''): RenderElement => (
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={1}>
+        {openings.map(({ label, path }, one) => (
+          <Button
+            key={`open-${at}-${one}`}
+            label={label}
+            onPress={() => {
+              void openPath($, path)
+            }}
+          />
+        ))}
+        {name !== '' && <Text>{name}</Text>}
+      </Box>
+    )
+
+    if (e.surface === 'desktop') {
+      const { Markdown, Svg } = $.ui.resolve(e)
+      // A box whose path is not there is joined to what follows it.
+      const pieces: ReplyPiece[] = []
+      let waiting = ''
+
+      for (const piece of cut) {
+        const words = [waiting, piece.words].filter(one => one !== '').join('\n')
+
+        if (piece.path !== null && !kinds.has(piece.path)) {
+          waiting = textOf({ ...piece, words })
+          continue
+        }
+
+        pieces.push({ ...piece, words })
+        waiting = ''
+      }
+
+      if (waiting !== '') {
+        pieces.push({ words: waiting, box: '', path: null })
+      }
+
+      const app = appPieceOf(pieces)
+
+      if (app !== null) {
+        const boxed = new Set([...kinds].flatMap(([path, kind]) => (kind === 'dir' ? [plain(path)] : [])))
+        const gap = (height: number): RenderElement => (
+          <Svg source={spacer(8, height)} alt="Gap" width={8} height={height} />
+        )
+        const drawn: RenderElement[] = []
+
+        for (const [at, piece] of pieces.entries()) {
+          if (at > 0) {
+            drawn.push(gap(OPENS_ON_BREAK.test(textOf(piece)) ? BREAK_PIXELS : FLOW_PIXELS))
+          }
+
+          if (at === app) {
+            drawn.push(await next({ ...e, props: { ...e.props, text: textOf(piece) } }))
+          } else {
+            const hasWords = piece.words.trim() !== ''
+
+            if (hasWords) {
+              drawn.push(
+                <Box flexDirection="row">
+                  <Svg source={spacer(INDENT_PIXELS, 8)} alt="Indent" width={INDENT_PIXELS} height={8} />
+                  <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+                    <Markdown text={piece.words} />
+                  </Box>
+                </Box>,
+              )
+            }
+
+            if (piece.box !== '') {
+              if (hasWords) {
+                drawn.push(gap(FLOW_PIXELS))
+              }
+
+              drawn.push(<Markdown text={piece.box} />)
+            }
+          }
+
+          if (piece.path !== null) {
+            const openings = openingsOf(piece.path, kinds.get(piece.path) ?? '').filter(
+              ({ path }) => path === piece.path || !boxed.has(plain(path)),
+            )
+
+            if (openings.length > 0) {
+              drawn.push(gap(GAP_PIXELS), buttonsOf(openings, at))
+            }
+          }
+        }
+
+        return <Box flexDirection="column">{drawn}</Box>
+      }
+    }
+
+    // The reply whole, and a row for each file after it, named when there are
+    // several. A folder already beside its file is no row of its own.
+    const found = [...kinds]
+    const beside = new Set(found.flatMap(([path, kind]) => (kind === 'dir' ? [] : [plain(folderOf(path))])))
+    const rows = found.filter(([path, kind]) => kind !== 'dir' || !beside.has(plain(path)))
 
     return (
       <Box flexDirection="column">
-        {reply}
-        {rows.flatMap(({ path, kind }, at) => [
-          ...(Svg === undefined ? [] : [<Svg source={GAP_SVG} alt="Gap" width={8} height={GAP_PIXELS} />]),
-          <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={1}>
-            {openingsOf(path, kind).map((opening, one) => (
-              <Button
-                key={`open-${at}-${one}`}
-                label={opening.label}
-                onPress={() => {
-                  void openPath($, opening.path)
-                }}
-              />
-            ))}
-            {rows.length > 1 && <Text>{nameOf(path)}</Text>}
-          </Box>,
+        {await next(e)}
+        {rows.flatMap(([path, kind], at) => [
+          ...(e.surface !== 'terminal' && 'Svg' in table
+            ? [<table.Svg source={spacer(8, GAP_PIXELS)} alt="Gap" width={8} height={GAP_PIXELS} />]
+            : []),
+          buttonsOf(openingsOf(path, kind), at, rows.length > 1 ? nameOf(path) : ''),
         ])}
       </Box>
     )

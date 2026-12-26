@@ -12,7 +12,7 @@ import type { On, RenderElement } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { folderOf, openingsOf, pathsIn } from '../hooks/Path-opener'
+import { appPieceOf, folderOf, openingsOf, piecesOf } from '../hooks/Path-opener'
 
 const PAGE = 'J:\\Projects\\Lasso Master\\wave-test\\index.html'
 const FOLDER = 'J:\\Projects\\Lasso Master\\wave-test'
@@ -20,10 +20,13 @@ const APP = 'C:\\2\\rotem.exe'
 const box = (...lines: string[]): string => ['```', ...lines, '```'].join('\n')
 const REPLY = `Twenty animations are ready.\n\n${box(PAGE)}\n\nMine is 19.\n\n1) Say the number you like.`
 
+const pathsIn = (text: string): string[] =>
+  piecesOf(text).flatMap(({ path }) => (path === null ? [] : [path]))
+
 describe('the paths a reply gives', () => {
-  test('each box with one path counts, in order and once', () => {
+  test('each box with one path counts, in order', () => {
     expect(pathsIn(REPLY)).toEqual([PAGE])
-    expect(pathsIn(`${box(APP)}\n\nand\n\n${box('/Users/dana/site')}\n\n${box('c:/2/ROTEM.exe')}`)).toEqual([APP, '/Users/dana/site'])
+    expect(pathsIn(`${box(APP)}\n\nand\n\n${box('/Users/dana/site')}`)).toEqual([APP, '/Users/dana/site'])
   })
 
   test('a named box, a tilde box and Windows line ends are read too', () => {
@@ -47,6 +50,30 @@ describe('the paths a reply gives', () => {
       expect(pathsIn(text)).toEqual([])
     })
   }
+})
+
+describe('the one piece the app draws itself', () => {
+  const chosen = (...words: string[]) => appPieceOf(words.map(one => ({ words: one, box: '', path: null })))
+  const LONG = 'a word '.repeat(1500)
+
+  test('the longest, unless another needs what only the app draws', () => {
+    expect(chosen('short', 'a longer one')).toBe(1)
+    expect(chosen('[A chat](#local_7) builds it', 'a much longer piece of words than that')).toBe(0)
+    expect(chosen('[notes](docs/notes.md)', 'a much longer piece of words than that')).toBe(0)
+    expect(chosen('see `J:\\Work\\Plan.md`', 'a much longer piece of words than that')).toBe(0)
+    expect(chosen('```mermaid\ngraph\n```', 'a much longer piece of words than that')).toBe(0)
+    expect(chosen(LONG, '[A chat](#local_7) builds it')).toBeNull()
+  })
+
+  test('a web link, and a link inside code, bind nothing', () => {
+    expect(chosen('[site](https://a.com)', 'a much longer piece of words than that')).toBe(1)
+    expect(chosen('`[x](y.md)`', 'a much longer piece of words than that')).toBe(1)
+    expect(chosen('```\n[x](y.md)\n```', 'a much longer piece of words than that')).toBe(1)
+  })
+
+  test('two that need it, and the reply is not cut', () => {
+    expect(chosen('[a](a.md)', '[b](b.md)')).toBeNull()
+  })
 })
 
 describe('what a press can open', () => {
@@ -130,38 +157,94 @@ const onEachSurface = (name: string, body: ($: Engine, on: On, surface: Surface)
 }
 
 describe('the buttons, through the engine', () => {
-  // The desktop app draws Claude Code's own drawing of a reply once. A second
-  // one in the same tree was dropped, and the reply's words with it (owner,
-  // 2026-12-26), so the reply is one drawing, whole, whatever it holds.
-  onEachSurface('a reply is drawn whole and once, however many boxes it holds', async ($, on, surface) => {
-    const { texts } = world(on, { [PAGE]: 'file', [APP]: 'file', [FOLDER]: 'dir' })
-    const text = `One.\n\n${box(PAGE)}\n\nTwo.\n\n${box(FOLDER)}\n\nThree.\n\n${box(APP)}\n\n1) Say \`Update rule\` and I write it.`
-    const ui = await replyOn($, surface, text)
-    const drawn = JSON.stringify(await ui.drawn())
+  // The desktop app draws the first engine piece of a tree and drops every
+  // other, words and all (owner, 2026-12-26: half a day of replies ending at
+  // their first box). So the words are read here as that app shows them.
+  type Drawn = { type?: string; ref?: number; props?: { text?: string }; children?: unknown[] }
+  const shownOn = (tree: unknown, texts: Array<{ text: string }>): string => {
+    let hasApp = false
+    const walk = (one: unknown): string[] => {
+      const { type, ref, props, children } = (one ?? {}) as Drawn
 
-    expect(texts).toEqual([{ text, isFirst: true }])
-    expect(drawn.split('"engine"')).toHaveLength(2)
-    // One row for each file, named; the folder is already beside its page.
+      if (type === 'engine') {
+        const isFirst = !hasApp
+
+        hasApp = true
+
+        return isFirst ? [texts[(ref ?? 0) - 1]?.text ?? ''] : []
+      }
+
+      return type === 'Markdown' ? [props?.text ?? ''] : (children ?? []).flatMap(walk)
+    }
+
+    return walk(tree).join('\n')
+  }
+  const squeezed = (text: string): string => text.replace(/\s+/g, ' ').trim()
+  const FULL = `# Space\n\nOne.\n\n${box(PAGE)}\n\n----\n# Names\n\n[A chat](#local_7) builds it.\n\n${box(FOLDER)}\n\nThree.\n\n${box(APP)}\n\n${box('J:\\gone.txt')}\n\n1) Say \`Update rule\` and I write it.`
+
+  for (const [what, text] of [
+    ['several boxes', FULL],
+    ['a box alone', box(PAGE)],
+    ['a box first', `${box(PAGE)}\n\nThen words.`],
+    ['a box last', `Words.\n\n${box(PAGE)}`],
+    ['two boxes in a row', `${box(PAGE)}\n${box(APP)}`],
+    ['Windows line ends', FULL.replace(/\n/g, '\r\n')],
+    ['links in two pieces', `[a](a.md)\n\n${box(PAGE)}\n\n[b](b.md)`],
+    ['a piece too long to move', `${'a word '.repeat(1500)}\n\n${box(PAGE)}\n\n[b](b.md)`],
+    ['a gone path last', `${box(PAGE)}\n\n${box('J:\\gone.txt')}`],
+  ] as const) {
+    onEachSurface(`every word is on the screen: ${what}`, async ($, on, surface) => {
+      const { texts } = world(on, { [PAGE]: 'file', [APP]: 'file', [FOLDER]: 'dir' })
+      const ui = await replyOn($, surface, text)
+
+      expect(squeezed(shownOn(await ui.drawn(), texts))).toBe(squeezed(text))
+      expect((await buttonsOn(ui)).length).toBeGreaterThan(0)
+      await ui.unmount()
+    })
+  }
+
+  test('each box carries its own buttons on the desktop, in reading order', async ($, on) => {
+    const { texts } = world(on, { [PAGE]: 'file', [APP]: 'file', [FOLDER]: 'dir' })
+    const ui = await replyOn($, 'desktop', FULL)
+    const drawn = (await ui.findAll({})) as unknown as Drawn[]
+    const row = drawn.flatMap(one =>
+      one.type === 'Button'
+        ? [String((one.props as { label?: string }).label)]
+        : one.type === 'Markdown'
+          ? ['Markdown']
+          : one.type === 'engine'
+            ? ['app']
+            : [],
+    )
+
+    // The app's own place went to the piece with the link to another chat.
+    expect(texts[0]?.text).toContain('[A chat](#local_7)')
+    expect(texts).toHaveLength(1)
     expect(await buttonsOn(ui)).toEqual(['Open in the browser', 'Open the folder', 'Run the file', 'Open the folder'])
-    expect(drawn).toContain('index.html')
-    expect(drawn).toContain('rotem.exe')
+    expect(row.filter(one => one !== 'app')).toEqual([
+      'Markdown', 'Markdown', 'Open in the browser',
+      'Open the folder',
+      'Markdown', 'Markdown', 'Run the file', 'Open the folder',
+      'Markdown',
+    ])
     await ui.unmount()
   })
 
-  onEachSurface('stand under the reply, and open the page and its folder', async ($, on, surface) => {
-    const { runs, toasts, texts } = world(on, { [PAGE]: 'file', [FOLDER]: 'dir' })
+  onEachSurface('a reply that cannot be cut keeps its buttons after it, named', async ($, on, surface) => {
+    const { texts } = world(on, { [PAGE]: 'file', [APP]: 'file', [FOLDER]: 'dir' })
+    const text = `[a](a.md)\n\n${box(PAGE)}\n\n${box(FOLDER)}\n\n[b](b.md)\n\n${box(APP)}`
+    const ui = await replyOn($, surface, text)
+
+    expect(texts).toEqual([{ text, isFirst: true }])
+    expect(await buttonsOn(ui)).toEqual(['Open in the browser', 'Open the folder', 'Run the file', 'Open the folder'])
+    expect(JSON.stringify(await ui.drawn())).toContain('rotem.exe')
+    await ui.unmount()
+  })
+
+  onEachSurface('open the page and its folder', async ($, on, surface) => {
+    const { runs, toasts } = world(on, { [PAGE]: 'file', [FOLDER]: 'dir' })
     const ui = await replyOn($, surface, REPLY)
 
-    expect(await ui.drawn()).toMatchObject({
-      type: 'Box',
-      children: [
-        { type: 'engine', ref: 1 },
-        // Ten pixels between the reply and its buttons, where pictures draw.
-        ...(surface === 'desktop' ? [{ type: 'Svg', props: { height: 10 } }] : []),
-        { type: 'Box', children: [{ type: 'Button' }, { type: 'Button' }] },
-      ],
-    })
-    expect(texts).toEqual([{ text: REPLY, isFirst: true }])
     expect(await buttonsOn(ui)).toEqual(['Open in the browser', 'Open the folder'])
 
     await ui.press({ key: 'open-0-0' })
@@ -175,13 +258,14 @@ describe('the buttons, through the engine', () => {
     await ui.unmount()
   })
 
-  onEachSurface('a file and its folder in two boxes make one row', async ($, on, surface) => {
+  onEachSurface('a file and its folder in two boxes get one button each', async ($, on, surface) => {
     const { runs } = world(on, { [APP]: 'file', 'C:\\2': 'dir' })
     const ui = await replyOn($, surface, `${box(APP)}\n\n${box('C:/2/')}`)
 
     expect(await buttonsOn(ui)).toEqual(['Run the file', 'Open the folder'])
-    await ui.press({ key: 'open-0-1' })
-    expect(runs.map(run => run.path)).toEqual(['C:\\2'])
+    // Explorer reads backslashes alone.
+    await ui.press({ key: surface === 'desktop' ? 'open-1-0' : 'open-0-1' })
+    expect(runs.map(run => run.path?.replace(/\\$/, ''))).toEqual(['C:\\2'])
     await ui.unmount()
   })
 
@@ -198,12 +282,11 @@ describe('the buttons, through the engine', () => {
   })
 
   onEachSurface('of two paths, the one that is there gets its buttons', async ($, on, surface) => {
-    const { texts } = world(on, { [PAGE]: 'file' })
+    world(on, { [PAGE]: 'file' })
     const text = `${box('J:\\gone.html')}\n\nand\n\n${box(PAGE)}`
     const ui = await replyOn($, surface, text)
 
     expect((await ui.findAll({ type: 'Button' })).map(one => one.key)).toEqual(['open-0-0', 'open-0-1'])
-    expect(texts.map(one => one.text)).toEqual([text])
     await ui.unmount()
   })
 
