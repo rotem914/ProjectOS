@@ -43,9 +43,9 @@ type NoteHook = (
   next: (e: StartInput) => Promise<{ cwd: string }>,
 ) => unknown
 
-// The events only one of the two parts hooks, so a throw on one of them fails
-// that part and no other.
-const BAND_ONLY = 'ui.render'
+// The events only one part hooks, so a throw on one of them fails that part
+// and no other.
+const BAND_ONLY = 'turn.step'
 const REPLY_ONLY = 'session.append'
 
 /**
@@ -99,14 +99,14 @@ const runNote = async (hook: unknown, log?: (text: string) => void) => {
 }
 
 describe('the guards around each part', () => {
-  test('both parts register, and nothing more is added on a normal day', () => {
+  test('every part registers, and nothing more is added on a normal day', () => {
     const { on, registered } = standIn()
 
     expect(register(on, {})).toBeUndefined()
 
     // Nine hooks from the band, then four from the reply check: the rules
     // read at session start, the fixes as a reply is kept, the wrap-up box,
-    // the question panel.
+    // the question panel. Then one from the buttons under a path.
     expect(eventsOf(registered)).toEqual([
       'session.start',
       'classic.SessionStart',
@@ -121,6 +121,7 @@ describe('the guards around each part', () => {
       'session.append',
       'tool.call',
       'tool.call',
+      'ui.render',
     ])
   })
 
@@ -130,10 +131,12 @@ describe('the guards around each part', () => {
     register(on, {})
 
     // A pane needs a hook on its drawing and one on its closing. Neither is
-    // registered: the one drawing left is the band above the message box.
+    // registered: what is drawn is the band above the message box, and the
+    // buttons under a path inside a reply.
     expect(eventsOf(registered)).not.toContain('ui.close')
     expect(registered.filter(one => one.event === 'ui.render').map(one => one.matcher)).toEqual([
       { component: 'AbovePrompt' },
+      { component: 'AssistantMessage' },
     ])
   })
 
@@ -163,15 +166,15 @@ describe('the guards around each part', () => {
     }
   })
 
-  test('the band throwing while it registers leaves the reply check on', async () => {
+  test('the band throwing while it registers leaves the other parts on', async () => {
     const { on, registered } = standIn(event =>
-      event === BAND_ONLY ? new Error('on("ui.render") threw') : undefined,
+      event === BAND_ONLY ? new Error('on("turn.step") threw') : undefined,
     )
 
     expect(register(on, {})).toBeUndefined()
 
-    // What the band registered before it failed, the whole reply check, and
-    // the one hook that writes the failure down.
+    // What the band registered before it failed, the other parts, and the
+    // one hook that writes the failure down.
     expect(eventsOf(registered)).toEqual([
       'session.start',
       'classic.SessionStart',
@@ -180,11 +183,11 @@ describe('the guards around each part', () => {
       'session.measure',
       'turn.complete',
       'tool.call',
-      'turn.step',
       'session.start',
       'session.append',
       'tool.call',
       'tool.call',
+      'ui.render',
       'session.start',
     ])
 
@@ -196,7 +199,7 @@ describe('the guards around each part', () => {
 
     expect(logged).toEqual([
       {
-        text: 'the band above the message box was left out: on("ui.render") threw',
+        text: 'the band above the message box was left out: on("turn.step") threw',
         options: { to: 'debug' },
       },
     ])
@@ -222,6 +225,7 @@ describe('the guards around each part', () => {
       'turn.step',
       'ui.render',
       'session.start',
+      'ui.render',
       'session.start',
     ])
 
@@ -245,7 +249,7 @@ describe('the guards around each part', () => {
     const { logged } = await runNote(registered.at(-1)?.hook)
 
     expect(logged.map(line => line.text)).toEqual([
-      'the band above the message box was left out: no ui.render',
+      'the band above the message box was left out: no turn.step',
       'the live reply check was left out: no session.append',
     ])
   })

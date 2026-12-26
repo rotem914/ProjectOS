@@ -1,18 +1,19 @@
 // Register-mods.tsx: the one module Claude Code loads for this plugin.
 //
 // WHAT IT DOES. It switches on the plugin's parts, one after the other: the
-// band above the message box and the live fix for long dashes. Each part
-// lives in its own file beside this one, registers its own hooks and keeps
-// its own rules. This file adds no behavior of its own.
+// band above the message box, the live fix for long dashes, and the buttons
+// under a path that open the file and its folder. Each part lives in its own
+// file beside this one, registers its own hooks and keeps its own rules. This
+// file adds no behavior of its own.
 //
 // WHAT THE GUARDS DO, AND WHAT THEY CANNOT. Each part registers inside a
 // guard of its own. A part that throws while it registers is left out, and
-// the other part still loads. That is all a guard can catch. Claude Code
+// the other parts still load. That is all a guard can catch. Claude Code
 // reads this module's source before it runs any of it. When that reading
 // finds something it does not accept, an event a newer Claude Code no longer
 // has for one, it refuses the whole module: `register` never runs, no guard
-// gets its turn, and both parts are off together. A plugin has one hooks
-// module, so the two parts cannot be loaded apart either. The row then stops
+// gets its turn, and every part is off together. A plugin has one hooks
+// module, so the parts cannot be loaded apart either. The row then stops
 // showing, long dashes stay as written, and the session itself is untouched.
 //
 // WHY A PART LEFT OUT IS WRITTEN DOWN. A guard that swallows a failure also
@@ -27,6 +28,7 @@
 
 import type { Register } from 'claude-code'
 
+import { registerPathOpener } from './Path-opener'
 import { registerProjectBand } from './Project-band'
 import { registerReplyCheck } from './Reply-check'
 
@@ -59,6 +61,12 @@ export const register: Register = on => {
     registerReplyCheck(on)
   } catch (error) {
     leftOut.push(leftOutLine('the live reply check', error))
+  }
+
+  try {
+    registerPathOpener(on)
+  } catch (error) {
+    leftOut.push(leftOutLine('the buttons under a path', error))
   }
 
   if (leftOut.length === 0) {
