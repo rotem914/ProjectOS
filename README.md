@@ -147,7 +147,7 @@ own window, in the desktop app and in the terminal, in every folder you open.
   list of verdicts offers `Fix all`, `Drop all` and `Backlog all`, two or
   more fixes asked by name get `Fix all` before them, and a
   reply that ends on a yes-or-no question with no word named offers
-  `Approve` and `Approve all`. `Update rule` has no button of its own and comes
+  `Approve`. `Update rule` has no button of its own and comes
   only this way, right after a rule change is proposed. A shortcut behind the
   three dots, such as `Go audit`, is offered the same way when asked for, and so is `Go commit`,
   which then carries the count of its own button at the far end, and that button steps aside until your next message; only `Fast mode`, which sits in the row, and `Conversations off`, which shows only while its mode is on, are not. These answers sit right after the project's name, 48

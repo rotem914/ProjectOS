@@ -712,8 +712,9 @@ function conversationAfter(text: string, isOn: boolean): boolean {
 // until the next prompt enters (owner, 2026-10-09 for Go kit, 2026-10-11 for
 // every word): "Say `Approve all`", "Say GO", "Say `Go kit`". A list of
 // verdicts, "fix / drop / backlog", offers each verdict for every item. A
-// reply that ends on a question and names no word offers Approve and Approve
-// all. Three at most, in the order the reply names them; a word that has a
+// reply that ends on a question and names no word offers Approve, and nothing
+// beside it: one question takes one answer (owner, 2026-12-26; Approve all
+// stood there too). Three at most, in the order the reply names them; a word that has a
 // button of its own in the row (FAST MODE) is left out, while a
 // shortcut that sits behind the three dots (Go audit), or the word with no
 // button at all (Update rule), is offered
@@ -817,7 +818,7 @@ const ASKED_GAP_SVG =
   `<rect width="${ASKED_GAP_PIXELS}" height="8" fill="#000000" fill-opacity="0"/>` +
   '</svg>'
 const ASKED_GAP_ALT = 'Answers'
-const APPROVE_WORDS = ['Approve', 'Approve all'] as const
+const APPROVE_WORD = 'Approve'
 const VERDICT_WORDS = ['Fix all', 'Drop all', 'Backlog all'] as const
 const FIX_ALL = VERDICT_WORDS[0]
 // The shortcuts with a button of their own in the row that are not offered
@@ -916,7 +917,7 @@ export function askedWordsIn(answer: string): string[] {
   }
 
   if (words.length === 0 && endsOnQuestion(answer)) {
-    words.push(...APPROVE_WORDS)
+    words.push(APPROVE_WORD)
   }
 
   // Two or more fixes asked by name take Fix all first, and one more slot.

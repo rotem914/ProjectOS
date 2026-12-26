@@ -2916,8 +2916,8 @@ describe('the shortcut buttons', () => {
     await $.prompt.submit(typed('1 fix, 2 drop'))
     await kit.clock.settle()
 
-    // A question that names no word offers Approve and Approve all, the fast
-    // mode footer set aside.
+    // A question that names no word offers Approve alone, the fast mode footer
+    // set aside: one question takes one answer (owner, 2026-12-26).
     // An open question offers nothing: Approve cannot answer it (owner,
     // 2026-10-14).
     await reply('Fast mode is on.\nWhat should I change first?\n\n----\n\nFast mode on')
@@ -2929,8 +2929,11 @@ describe('the shortcut buttons', () => {
 
     await reply('The title is bigger.\n\nShall I do the same on the phone?\n\n----\n\nFast mode on')
     await kit.clock.settle()
-    expect((await buttonsOn(ui)).slice(0, 2)).toEqual(['Approve', 'Approve all'])
-    await ui.press({ key: 'asked-1' })
+    expect(await buttonsOn(ui)).toEqual(['Approve', 'Go commit \u00b7 2', '\u22ee'])
+    await reply('It is on GitHub.\n\nWant me to merge `fix/after-update` into `main`, so the main backup is the current one?')
+    await kit.clock.settle()
+    expect(await buttonsOn(ui)).toEqual(['Approve', 'Go commit \u00b7 2', '\u22ee'])
+    await ui.press({ key: 'asked-0' })
     await kit.clock.settle()
     expect(kit.world.prompts.map(prompt => prompt.text)).toEqual([
       'Go kit',
@@ -2938,7 +2941,7 @@ describe('the shortcut buttons', () => {
       'Fix all',
       'later',
       '1 fix, 2 drop',
-      'Approve all',
+      'Approve',
     ])
 
     // A reply that asks nothing offers nothing, and a word with a button of
