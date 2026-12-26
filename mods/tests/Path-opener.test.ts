@@ -12,7 +12,7 @@ import type { On, RenderElement } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { folderOf, openingsOf, piecesOf } from '../hooks/Path-opener'
+import { folderOf, openingsOf, pathsIn } from '../hooks/Path-opener'
 
 const PAGE = 'J:\\Projects\\Lasso Master\\wave-test\\index.html'
 const FOLDER = 'J:\\Projects\\Lasso Master\\wave-test'
@@ -20,25 +20,16 @@ const APP = 'C:\\2\\rotem.exe'
 const box = (...lines: string[]): string => ['```', ...lines, '```'].join('\n')
 const REPLY = `Twenty animations are ready.\n\n${box(PAGE)}\n\nMine is 19.\n\n1) Say the number you like.`
 
-const pathsOf = (text: string) => piecesOf(text).map(piece => piece.path)
-
-describe('cutting a reply after a path', () => {
-  test('the box closes the first piece and nothing is lost', () => {
-    const pieces = piecesOf(REPLY)
-
-    expect(pieces.map(piece => piece.path)).toEqual([PAGE, null])
-    expect(pieces.map(piece => piece.text).join('\n')).toBe(REPLY)
-    expect(pieces[0]?.text).toEndWith('```')
-  })
-
-  test('two boxes make two paths, and a box that ends the reply leaves no empty piece', () => {
-    expect(pathsOf(`${box(APP)}\n\nand\n\n${box('/Users/dana/site')}`)).toEqual([APP, '/Users/dana/site'])
+describe('the paths a reply gives', () => {
+  test('each box with one path counts, in order and once', () => {
+    expect(pathsIn(REPLY)).toEqual([PAGE])
+    expect(pathsIn(`${box(APP)}\n\nand\n\n${box('/Users/dana/site')}\n\n${box('c:/2/ROTEM.exe')}`)).toEqual([APP, '/Users/dana/site'])
   })
 
   test('a named box, a tilde box and Windows line ends are read too', () => {
-    expect(pathsOf(`\`\`\`text\n${PAGE}\n\`\`\``)).toEqual([PAGE])
-    expect(pathsOf(`~~~\n${PAGE}\n~~~`)).toEqual([PAGE])
-    expect(pathsOf(REPLY.replace(/\n/g, '\r\n'))).toEqual([PAGE, null])
+    expect(pathsIn(`\`\`\`text\n${PAGE}\n\`\`\``)).toEqual([PAGE])
+    expect(pathsIn(`~~~\n${PAGE}\n~~~`)).toEqual([PAGE])
+    expect(pathsIn(REPLY.replace(/\n/g, '\r\n'))).toEqual([PAGE])
   })
 
   for (const [what, text] of [
@@ -53,14 +44,13 @@ describe('cutting a reply after a path', () => {
     ['a path inside a longer box', `\`\`\`\`\n\`\`\`\n${PAGE}\n\`\`\`\n\`\`\`\``],
   ] as const) {
     test(`${what} is left alone`, () => {
-      expect(piecesOf(text)).toEqual([{ text, path: null }])
+      expect(pathsIn(text)).toEqual([])
     })
   }
 })
 
 describe('what a press can open', () => {
-  const labels = (path: string, kind = 'file', boxed: string[] = []) =>
-    openingsOf(path, kind, new Set(boxed)).map(one => one.label)
+  const labels = (path: string, kind = 'file') => openingsOf(path, kind).map(one => one.label)
 
   test('the folder of a path, a drive and a root kept whole', () => {
     expect(folderOf(PAGE)).toBe(FOLDER)
@@ -82,10 +72,6 @@ describe('what a press can open', () => {
       expect(labels(`C:\\${name}`), name).toEqual(['Open the folder'])
     }
     expect(labels('C:\\a.json')).toEqual(['Open the file', 'Open the folder'])
-  })
-
-  test('a folder with a box of its own is not offered twice', () => {
-    expect(labels(APP, 'file', ['c:/2'])).toEqual(['Run the file'])
   })
 })
 
@@ -144,7 +130,25 @@ const onEachSurface = (name: string, body: ($: Engine, on: On, surface: Surface)
 }
 
 describe('the buttons, through the engine', () => {
-  onEachSurface('stand right under the box, and open the page and its folder', async ($, on, surface) => {
+  // The desktop app draws Claude Code's own drawing of a reply once. A second
+  // one in the same tree was dropped, and the reply's words with it (owner,
+  // 2026-12-26), so the reply is one drawing, whole, whatever it holds.
+  onEachSurface('a reply is drawn whole and once, however many boxes it holds', async ($, on, surface) => {
+    const { texts } = world(on, { [PAGE]: 'file', [APP]: 'file', [FOLDER]: 'dir' })
+    const text = `One.\n\n${box(PAGE)}\n\nTwo.\n\n${box(FOLDER)}\n\nThree.\n\n${box(APP)}\n\n1) Say \`Update rule\` and I write it.`
+    const ui = await replyOn($, surface, text)
+    const drawn = JSON.stringify(await ui.drawn())
+
+    expect(texts).toEqual([{ text, isFirst: true }])
+    expect(drawn.split('"engine"')).toHaveLength(2)
+    // One row for each file, named; the folder is already beside its page.
+    expect(await buttonsOn(ui)).toEqual(['Open in the browser', 'Open the folder', 'Run the file', 'Open the folder'])
+    expect(drawn).toContain('index.html')
+    expect(drawn).toContain('rotem.exe')
+    await ui.unmount()
+  })
+
+  onEachSurface('stand under the reply, and open the page and its folder', async ($, on, surface) => {
     const { runs, toasts, texts } = world(on, { [PAGE]: 'file', [FOLDER]: 'dir' })
     const ui = await replyOn($, surface, REPLY)
 
@@ -152,14 +156,12 @@ describe('the buttons, through the engine', () => {
       type: 'Box',
       children: [
         { type: 'engine', ref: 1 },
-        // Ten pixels between the box and its buttons, where pictures draw.
+        // Ten pixels between the reply and its buttons, where pictures draw.
         ...(surface === 'desktop' ? [{ type: 'Svg', props: { height: 10 } }] : []),
         { type: 'Box', children: [{ type: 'Button' }, { type: 'Button' }] },
-        { type: 'engine', ref: 2 },
       ],
     })
-    expect(texts.map(one => one.text).join('\n')).toBe(REPLY)
-    expect(texts.map(one => one.isFirst)).toEqual([true, false])
+    expect(texts).toEqual([{ text: REPLY, isFirst: true }])
     expect(await buttonsOn(ui)).toEqual(['Open in the browser', 'Open the folder'])
 
     await ui.press({ key: 'open-0-0' })
@@ -173,14 +175,13 @@ describe('the buttons, through the engine', () => {
     await ui.unmount()
   })
 
-  onEachSurface('a file and its folder in two boxes get one button each', async ($, on, surface) => {
+  onEachSurface('a file and its folder in two boxes make one row', async ($, on, surface) => {
     const { runs } = world(on, { [APP]: 'file', 'C:\\2': 'dir' })
     const ui = await replyOn($, surface, `${box(APP)}\n\n${box('C:/2/')}`)
 
     expect(await buttonsOn(ui)).toEqual(['Run the file', 'Open the folder'])
-    // Explorer reads backslashes alone.
-    await ui.press({ key: 'open-1-0' })
-    expect(runs.map(run => run.path)).toEqual(['C:\\2\\'])
+    await ui.press({ key: 'open-0-1' })
+    expect(runs.map(run => run.path)).toEqual(['C:\\2'])
     await ui.unmount()
   })
 
@@ -201,7 +202,7 @@ describe('the buttons, through the engine', () => {
     const text = `${box('J:\\gone.html')}\n\nand\n\n${box(PAGE)}`
     const ui = await replyOn($, surface, text)
 
-    expect((await ui.findAll({ type: 'Button' })).map(one => one.key)).toEqual(['open-1-0', 'open-1-1'])
+    expect((await ui.findAll({ type: 'Button' })).map(one => one.key)).toEqual(['open-0-0', 'open-0-1'])
     expect(texts.map(one => one.text)).toEqual([text])
     await ui.unmount()
   })

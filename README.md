@@ -193,8 +193,8 @@ folder in front of it, written as this computer writes paths. A first folder
 the project does not have is left as written: the fix never guesses.
 
 **A path opens in one press.** Where a reply holds a copy box with one path
-that is on this computer, its buttons stand right under the box: a page opens
-in your default browser, a file in its own program, a program runs, and
+that is on this computer, its buttons stand under the reply: a page opens in
+your default browser, a file in its own program, a program runs, and
 `Open the folder` opens the folder it sits in, so you can reach a program
 without running it. The app sends only web links out by itself. A script gets
 its folder alone, since opening one can run it. A box with several lines, a
