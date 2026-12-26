@@ -161,18 +161,17 @@ own window, in the desktop app and in the terminal, in every folder you open.
   step, so a push from the row would skip it. The row says
   `to push from your git app` there instead.
 
-**Two percentages before the words**: how much of the account's five-hour
-window is used, the usage box's "Session limit", behind a small ring that
-fills with it, and how full the conversation is, behind a small rounded
-square that fills with it too; in the terminal the pictures are the letters
-`S` and `C`. Six pixels sit
-between a picture and its number, twenty between the groups. Resting the
-pointer on the dot or a picture shows its name above the bar: `Local server`,
-`Usage limit`, `Context window`; the ring's adds when the window resets, as
+**A percentage before the words**: how much of the account's five-hour window
+is used, the usage box's "Session limit", behind a small ring that fills with
+it. Six pixels sit between the ring and its number, twenty between the groups.
+Resting the pointer on the dot or the ring shows its name above the bar:
+`Local server`, `Usage limit`; the ring's adds when the window resets, as
 `Usage limit · Resets 1hr, 20m · 23:40`. At 100 the ring's number turns into
-the wait itself, `1h, 20m`. From 80 the
-second turns orange, its picture with it. The first is absent off a subscription, and keeps its
-last reading, from any window, until a new one lands or five hours pass.
+the wait itself, `1h, 20m`. It is absent off a subscription, and keeps its last
+reading, from any window, until a new one lands or five hours pass. How full
+the conversation is shows only in the terminal, orange from 80, since the
+desktop app draws a meter of its own; there the two stand behind the letters
+`S` and `C`.
 
 **How long the last reply took**, under the message box: `12s` under a
 minute, `2:36m` from there. It stays until the next reply ends.

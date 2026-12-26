@@ -2211,11 +2211,11 @@ function planOf(
   // The percentage alone, before the words (owner, 2026-10-03). It is drawn
   // without a frame, so it takes its own cells and the one that separates it.
   // The five-hour window first, then the conversation (owner, 2026-10-16).
-  // Each is a number behind a small picture where the surface draws one, a
-  // ring filled to the window's percentage and a speech bubble (owner,
-  // 2026-10-17, picked on a board of four); the terminal writes a letter
-  // instead, S and C. The window is words, never a button. The cells count
-  // the letter form, the wider of the two.
+  // The window is a number behind a small ring where the surface draws one,
+  // filled to its percentage (owner, 2026-10-17), and the conversation is
+  // not shown there (see drawRow); the terminal writes a letter before each,
+  // S and C. Both are words, never a button. The cells count the letter
+  // form, the wider of the two.
   const fill = known.fill ?? null
   const fillText = fill === null ? '' : `${Math.round(fill)}%`
   const session = known.session ?? null
@@ -2344,23 +2344,18 @@ const NAME_COLOR = '#B3B4BC'
 
 // From 80% full the percentage turns a pastel orange, not a loud one (owner,
 // 2026-10-08). The number is plain words at every fill: it was a button that
-// ran /compact, with a Compact button beside it from 80, until the app drew
-// buttons larger and the button's padding pushed the picture away from its
-// number (owner, 2026-11-04). /compact is typed now.
+// ran /compact, with a Compact button beside it from 80, until 2026-11-04
+// (owner). /compact is typed now.
 const FILL_HIGH = 80
 const FILL_HIGH_COLOR = '#F5BE8C'
-// The two small pictures before the percentages, in the row's own grey: a
-// ring whose arc fills to the five-hour window's percentage, and a rounded
-// square that fills from its bottom to the conversation's (owner,
-// 2026-11-04, picked as 2b on a second board of ten; the storage cylinder
-// picked on the first board that day carried a rim line the eye read as a
-// mess, and the speech bubble before it, picked 2026-10-17 on a board of
-// four, did not read as "context").
+// The small picture before the five-hour window's percentage, in the row's
+// own grey: a ring whose arc fills to it. The conversation's percentage had
+// one too, a rounded square, until the app drew a meter of its own (owner,
+// 2026-12-26).
 // Drawn at 14 pixels on a 12-unit grid: 12 read as tiny (owner, 2026-10-17).
 const FIGURE_PIXELS = 14
 const FIGURE_COLOR = NAME_COLOR
 const SESSION_ALT = 'Session limit'
-const FILL_ALT = 'Conversation'
 // A word for each figure, shown while the pointer rests on it (owner,
 // 2026-11-04, through a side chat: the pictures alone did not say what they
 // count). The figure's name and nothing more (owner: no need to load it).
@@ -2371,7 +2366,6 @@ const FILL_ALT = 'Conversation'
 // as a tooltip of its own (seen 2026-11-04, the owner pleased).
 const SERVER_TIP = 'Local server'
 const SESSION_TIP = 'Usage limit'
-const FILL_TIP = 'Context window'
 const TIP_BACKGROUND = '#383838'
 const TIP_COLOR = '#D4D4D4'
 // The spacing of the figures (owner, 2026-10-17): 6 pixels between a picture
@@ -2453,39 +2447,6 @@ export function sessionRing(percent: number): string {
   return `${head}<path d="M${cx} ${(cy - r).toFixed(2)}A${r} ${r} 0 ${large} 1 ${x} ${y}"/></svg>`
 }
 
-// The rounded square: two pixels narrower than square, 8.5 pixels to the
-// ring's 10.5, its top and bottom on the ring's own, 1.4 and 10.6 on the
-// grid, so the two sit level (owner, 2026-11-04, on sight: first a pixel
-// higher than centred, then, zoomed in, a pixel lower and a pixel taller). Its outline is faint, as the
-// ring's track, and the fill solid, measured on the square's own height, so
-// the room left is the faint outline above the fill and nothing crosses its
-// top. The shape is closed, so the fill can be clipped to it.
-const SQUARE_SHAPE = 'M4.35 1.4h3.3a2 2 0 0 1 2 2v5.2a2 2 0 0 1-2 2h-3.3a2 2 0 0 1-2-2v-5.2a2 2 0 0 1 2-2z'
-const SQUARE_TOP = 1.4
-const SQUARE_BOTTOM = 10.6
-
-/**
- * A rounded square, filled from its bottom to `percent` of its height, in
- * `color`: the row's grey, or the number's orange from 80, so the picture
- * turns with its number (owner, 2026-11-04).
- */
-export function fillSquare(percent: number, color: string = FIGURE_COLOR): string {
-  const share = Math.min(100, Math.max(0, percent)) / 100
-  const height = (SQUARE_BOTTOM - SQUARE_TOP) * share
-  const fill =
-    share <= 0
-      ? ''
-      : `<clipPath id="fill-clip"><path d="${SQUARE_SHAPE}"/></clipPath>` +
-        `<rect x="0" y="${(SQUARE_BOTTOM - height).toFixed(2)}" width="12" height="${height.toFixed(2)}" ` +
-        `fill="${color}" fill-opacity="0.9" stroke="none" clip-path="url(#fill-clip)"/>`
-
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${FIGURE_PIXELS}" height="${FIGURE_PIXELS}" viewBox="0 0 12 12" ` +
-    `fill="none" stroke="${color}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">` +
-    `<path d="${SQUARE_SHAPE}" stroke-opacity="0.35"/>${fill}</svg>`
-  )
-}
-
 // The offsets place the card one cell right of the figure, for a surface
 // that draws it where the tree says; the desktop app floats it above the
 // bar instead (see the tips above).
@@ -2524,7 +2485,10 @@ function drawLabel({ Box, Text, Svg }: Table, name: string): RenderElement {
 // question is drawn as the main action.
 function drawRow(table: Table, look: Look, acts: Acts): RenderElement | null {
   const { Box, Text, Button } = table
-  const { known, state } = look
+  const { state } = look
+  // How full the conversation is shows in the terminal alone: the desktop app
+  // draws its own meter beside the model's name (owner, 2026-12-26).
+  const known = table.Svg === undefined ? look.known : { ...look.known, fill: null }
   const plan = planOf(known, state, look.columns, look.isCheckDrawn, look.now)
   const files = known.repo?.files ?? null
   const isPushArmed = look.open !== null && look.open.kind === 'push'
@@ -2625,7 +2589,7 @@ function drawRow(table: Table, look: Look, acts: Acts): RenderElement | null {
             {drawTip(table, SERVER_TIP)}
           </Box>
         )}
-        {server !== null && table.Svg !== undefined && (plan.session !== '' || plan.fill !== '') && (
+        {server !== null && table.Svg !== undefined && plan.session !== '' && (
           <table.Svg source={GROUP_GAP_SVG} alt={GROUP_GAP_ALT} width={GROUP_GAP_PIXELS} height={8} />
         )}
         {plan.session !== '' && (
@@ -2653,39 +2617,14 @@ function drawRow(table: Table, look: Look, acts: Acts): RenderElement | null {
             {table.Svg !== undefined && drawTip(table, sessionTipOf(known.sessionResets, look.now))}
           </Box>
         )}
-        {plan.session !== '' && plan.fill !== '' && table.Svg !== undefined && (
+        {plan.session !== '' && table.Svg !== undefined && (
           <table.Svg source={GROUP_GAP_SVG} alt={GROUP_GAP_ALT} width={GROUP_GAP_PIXELS} height={8} />
         )}
         {plan.fill !== '' && (
-          <Box
-            key="context-window"
-            flexShrink={0}
-            flexDirection="row"
-            alignItems="center"
-            gap={table.Svg === undefined ? 1 : 0}
-          >
-            {/* The number is words at every fill, so the spacer alone leaves
-                the six (owner, 2026-11-04: as a button it carried its own
-                padding, which pushed the picture away from its number). */}
-            {table.Svg !== undefined ? (
-              <table.Svg
-                source={fillSquare(known.fill ?? 0, plan.isFillHigh ? FILL_HIGH_COLOR : FIGURE_COLOR)}
-                alt={FILL_ALT}
-                width={FIGURE_PIXELS}
-                height={FIGURE_PIXELS}
-              />
-            ) : (
-              <Text>C:</Text>
-            )}
-            {table.Svg !== undefined && (
-              <table.Svg source={FIGURE_GAP_SVG} alt={FIGURE_GAP_ALT} width={FIGURE_GAP_PIXELS} height={8} />
-            )}
+          <Box key="context-window" flexShrink={0} flexDirection="row" alignItems="center" gap={1}>
+            <Text>C:</Text>
             {plan.isFillHigh ? <Text color={FILL_HIGH_COLOR}>{plan.fill}</Text> : <Text>{plan.fill}</Text>}
-            {table.Svg !== undefined && drawTip(table, FILL_TIP)}
           </Box>
-        )}
-        {plan.fill !== '' && table.Svg !== undefined && (
-          <table.Svg source={GROUP_GAP_SVG} alt={GROUP_GAP_ALT} width={GROUP_GAP_PIXELS} height={8} />
         )}
         {plan.words !== '' && (
           <Box flexShrink={1}>

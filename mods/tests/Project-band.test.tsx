@@ -2768,7 +2768,6 @@ describe('the shortcut buttons', () => {
     for (const [key, words] of [
       ['server-dot', 'Local server'],
       ['usage-limit', 'Usage limit'],
-      ['context-window', 'Context window'],
     ]) {
       const card = cardOf(String(key))
 
@@ -2777,12 +2776,12 @@ describe('the shortcut buttons', () => {
       expect(Number(card?.props.right)).toBeLessThan(0)
     }
 
-    // These three and nothing else: no button carries a card (owner, 2026-11-05).
+    // These two and nothing else: no button carries a card (owner, 2026-11-05).
     expect(
       groups
         .filter(one => one.children?.some(child => child.hover?.display === 'flex'))
         .map(one => one.props.key),
-    ).toEqual(['server-dot', 'usage-limit', 'context-window'])
+    ).toEqual(['server-dot', 'usage-limit'])
     await ui.unmount()
 
     const terminal = await bandOn($, 'terminal')
@@ -3395,7 +3394,28 @@ describe('the shortcut buttons', () => {
 
   // The number is words, never a button (owner, 2026-11-04): a button's own
   // padding pushed the picture away from it, and /compact is typed.
-  onEachSurface('the fill is a percentage in words before the row\'s words', async ($, on, surface) => {
+  // The desktop app draws its own meter beside the model's name, so the row
+  // shows the figure in the terminal alone (owner, 2026-12-26).
+  test('the desktop row shows no figure for the conversation, low or high', async ($, on) => {
+    const kit = install(on, { changed: 2, fill: 42, session: 73.4 })
+
+    await start($, kit)
+
+    const ui = await bandOn($, 'desktop')
+
+    for (const [fill, words] of [[42, '42%'], [92, '92%']] as const) {
+      kit.world.fill = fill
+      await endTurn($, kit)
+      expect(await ui.find({ type: 'Text', text: words })).toBeFalsy()
+      expect(await ui.find({ key: 'context-window' })).toBeFalsy()
+      expect(await ui.find({ type: 'Text', text: '73%' })).toBeTruthy()
+      expect((await ui.findAll({ type: 'Svg' })).map(one => one.props.alt)).not.toContain('Conversation')
+    }
+    await ui.unmount()
+  })
+
+  test('the fill is a percentage in words before the row\'s words, in the terminal', async ($, on) => {
+    const surface = 'terminal'
     const kit = install(on, { changed: 2, fill: 42 })
 
     await start($, kit)
@@ -3417,7 +3437,8 @@ describe('the shortcut buttons', () => {
   // The app measures the conversation against the point where it is
   // compacted, which can be far below the model's whole window. The figures
   // are the owner's own (2026-12-25): the app said 81%, the row 32%.
-  onEachSurface('the fill is measured against where the conversation is compacted', async ($, on, surface) => {
+  test('the fill is measured against where the conversation is compacted, in the terminal', async ($, on) => {
+    const surface = 'terminal'
     const kit = install(on, { changed: 2, fill: 32, tokens: 323_300, compactsAt: 400_000 })
 
     await start($, kit)
@@ -3448,7 +3469,8 @@ describe('the shortcut buttons', () => {
     await ui.unmount()
   })
 
-  onEachSurface('where that point cannot be read, the fill is the engine\'s own percentage', async ($, on, surface) => {
+  test('where that point cannot be read, the fill is the engine\'s own percentage, in the terminal', async ($, on) => {
+    const surface = 'terminal'
     const kit = install(on, { changed: 2, fill: 32, tokens: 323_300 })
 
     await start($, kit)
@@ -3461,8 +3483,7 @@ describe('the shortcut buttons', () => {
 
   // The five-hour window, the app's "Session limit", sits before the fill
   // (owner, 2026-10-16): on the desktop behind a ring filled to its
-  // percentage, with a speech bubble before the fill (owner, 2026-10-17); the
-  // terminal writes S and C instead. Off a subscription the window is absent.
+  // percentage, with no fill beside it; the terminal writes S and C instead. Off a subscription the window is absent.
   onEachSurface('the session limit stands before the fill, behind a ring', async ($, on, surface) => {
     const kit = install(on, { changed: 2, fill: 23, session: 73.4 })
 
@@ -3475,28 +3496,24 @@ describe('the shortcut buttons', () => {
     const session = drawn.findIndex(one => one.type === 'Text' && JSON.stringify(one).includes('73%'))
     const fill = drawn.findIndex(one => one.type === 'Text' && JSON.stringify(one).includes('23%'))
     expect(session).toBeGreaterThan(-1)
-    expect(session).toBeLessThan(fill)
+    if (surface === 'terminal') {
+      expect(session).toBeLessThan(fill)
+    } else {
+      expect(fill).toBe(-1)
+    }
     const pictures = (await ui.findAll({ type: 'Svg' })).map(one => one.props.alt)
     if (surface === 'desktop') {
       expect(pictures).toContain('Session limit')
-      expect(pictures).toContain('Conversation')
-      // 20 pixels between the groups: a 4-pixel spacer between the ring's
-      // group and the bubble's, and one after the bubble's (owner, 2026-10-17).
-      expect(pictures.filter(alt => alt === 'Gap')).toHaveLength(2)
+      // 20 pixels between the groups: a 4-pixel spacer after the ring's
+      // (owner, 2026-10-17).
+      expect(pictures.filter(alt => alt === 'Gap')).toHaveLength(1)
       // Six pixels between a picture and its number: a spacer after each
       // picture, with no cell of gap (owner, 2026-10-17, two closer than the
       // first eight).
-      expect(pictures.filter(alt => alt === 'Figure gap')).toHaveLength(2)
+      expect(pictures.filter(alt => alt === 'Figure gap')).toHaveLength(1)
       const ring = (await ui.findAll({ type: 'Svg' })).find(one => one.props.alt === 'Session limit')
       expect(String(ring?.props.source)).toContain('<path d="M6 1.40A4.6 4.6 0 1 1')
       expect(ring?.props).toMatchObject({ width: 14, height: 14 })
-      // The conversation's picture is a rounded square filled to the fill, its
-      // outline faint as the ring's track (owner, 2026-11-04, picked as 2b
-      // on a second board).
-      const square = (await ui.findAll({ type: 'Svg' })).find(one => one.props.alt === 'Conversation')
-      expect(String(square?.props.source)).toContain('<path d="M4.35 1.4h3.3')
-      expect(String(square?.props.source)).toContain('stroke-opacity="0.35"')
-      expect(String(square?.props.source)).toContain('clip-path="url(#fill-clip)"')
     } else {
       expect(await ui.find({ type: 'Text', text: 'S:' })).toBeTruthy()
       expect(await ui.find({ type: 'Text', text: 'C:' })).toBeTruthy()
@@ -3508,7 +3525,7 @@ describe('the shortcut buttons', () => {
     kit.world.session = null
     await endTurn($, kit)
     expect(await ui.find({ type: 'Text', text: '73%' })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: '23%' })).toBeTruthy()
+    expect(Boolean(await ui.find({ type: 'Text', text: '23%' }))).toBe(surface === 'terminal')
     await kit.clock.advance(5 * 60 * 60_000)
     await endTurn($, kit)
     expect(await ui.find({ type: 'Text', text: '73%' })).toBeFalsy()
@@ -3564,7 +3581,7 @@ describe('the shortcut buttons', () => {
     const ui = await bandOn($, surface)
 
     expect(await ui.find({ type: 'Text', text: '42%' })).toBeFalsy()
-    expect(await ui.find({ type: 'Text', text: '23%' })).toBeTruthy()
+    expect(Boolean(await ui.find({ type: 'Text', text: '23%' }))).toBe(surface === 'terminal')
     await ui.unmount()
   })
 
@@ -3718,7 +3735,8 @@ describe('the shortcut buttons', () => {
     expect(sessionRing(140)).toContain('<circle cx="6" cy="6" r="4.6"/>')
   })
 
-  onEachSurface('from 80% the number is pastel orange, with no button', async ($, on, surface) => {
+  test('from 80% the number is pastel orange, with no button, in the terminal', async ($, on) => {
+    const surface = 'terminal'
     const kit = install(on, { changed: 2, fill: 79 })
 
     await start($, kit)
@@ -3741,16 +3759,6 @@ describe('the shortcut buttons', () => {
 
     expect(number?.props.color).toBe('#F5BE8C')
     expect(kit.world.commands).toEqual([])
-
-    // The square turns with its number (owner, 2026-11-04); the terminal
-    // writes a letter and has no picture to turn.
-    if (surface === 'desktop') {
-      const square = (await ui.findAll({ type: 'Svg' })).find(one => one.props.alt === 'Conversation')
-
-      expect(String(square?.props.source)).toContain('stroke="#F5BE8C"')
-      expect(String(square?.props.source)).toContain('fill="#F5BE8C"')
-      expect(String(square?.props.source)).not.toContain('#B3B4BC')
-    }
     await ui.unmount()
   })
 
@@ -4097,7 +4105,7 @@ describe('the server light', () => {
   })
 
   test('grey while the address does not answer, green once it does', async ($, on) => {
-    const kit = install(on, { files: { 'D:/Work/Site/CLAUDE.md': WITH_ADDRESS }, fill: 23 })
+    const kit = install(on, { files: { 'D:/Work/Site/CLAUDE.md': WITH_ADDRESS }, session: 73.4 })
 
     await start($, kit)
 
@@ -4115,11 +4123,11 @@ describe('the server light', () => {
     // The dot is 6 pixels and sits before the percentage.
     const drawn = await ui.findAll({})
     const dot = drawn.findIndex(one => one.type === 'Svg' && String(one.props.source).includes('r="4"'))
-    const fill = drawn.findIndex(one => one.type === 'Text' && JSON.stringify(one).includes('23%'))
+    const figure = drawn.findIndex(one => one.type === 'Text' && JSON.stringify(one).includes('73%'))
 
     expect(drawn[dot]?.props).toMatchObject({ width: 6, height: 6, alt: 'Local server is running' })
     expect(dot).toBeGreaterThan(-1)
-    expect(dot).toBeLessThan(fill)
+    expect(dot).toBeLessThan(figure)
 
     kit.world.isServerUp = false
     await endTurn($, kit)
