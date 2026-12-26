@@ -164,7 +164,7 @@ own window, in the desktop app and in the terminal, in every folder you open.
 **A percentage before the words**: how much of the account's five-hour window
 is used, the usage box's "Session limit", behind a small ring that fills with
 it, and right after it the time until it resets, as `2:34h`, or `24m` under an
-hour. Three pixels sit between the ring and its number, a middle dot before the
+hour. Four pixels sit between the ring and its number, a middle dot before the
 time, and twenty pixels between the groups.
 Resting the pointer on the dot or the ring shows its name above the bar:
 `Local server`, `Usage limit`; the ring's adds when the window resets, as

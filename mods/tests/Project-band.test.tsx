@@ -3507,9 +3507,9 @@ describe('the shortcut buttons', () => {
       // 20 pixels between the groups: a 4-pixel spacer after the ring's
       // (owner, 2026-10-17).
       expect(pictures.filter(alt => alt === 'Gap')).toHaveLength(1)
-      // Three pixels between the ring and its number: a spacer, with no cell
+      // Four pixels between the ring and its number: a spacer, with no cell
       // of gap (owner, 2026-12-26; six before that).
-      expect((await ui.findAll({ type: 'Svg' })).filter(one => one.props.alt === 'Ring gap').map(one => one.props.width)).toEqual([3])
+      expect((await ui.findAll({ type: 'Svg' })).filter(one => one.props.alt === 'Ring gap').map(one => one.props.width)).toEqual([4])
       const ring = (await ui.findAll({ type: 'Svg' })).find(one => one.props.alt === 'Session limit')
       expect(String(ring?.props.source)).toContain('<path d="M6 1.40A4.6 4.6 0 1 1')
       expect(ring?.props).toMatchObject({ width: 14, height: 14 })

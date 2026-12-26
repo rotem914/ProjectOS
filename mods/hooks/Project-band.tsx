@@ -2391,9 +2391,9 @@ const spacerSvg = (pixels: number): string =>
 const GROUP_GAP_PIXELS = 4
 const GROUP_GAP_SVG = spacerSvg(GROUP_GAP_PIXELS)
 const GROUP_GAP_ALT = 'Gap'
-// Between the ring and its number: 3, half of the 6 it was (owner,
+// Between the ring and its number: 4, where it was 6, then 3 on sight (owner,
 // 2026-12-26). The ring's drawing adds a pixel and a half of empty edge.
-const RING_GAP_PIXELS = 3
+const RING_GAP_PIXELS = 4
 const RING_GAP_SVG = spacerSvg(RING_GAP_PIXELS)
 const RING_GAP_ALT = 'Ring gap'
 
