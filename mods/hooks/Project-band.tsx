@@ -406,6 +406,8 @@ type RowPlan = {
   fill: string
   /** The five-hour window, "S: 73%", drawn before the fill; empty when unknown. */
   session: string
+  /** The time until that window resets, "2:34h", right after it; empty when unknown. */
+  sessionTime: string
   /** True from 80% full: the number is orange words and Compact follows it. */
   isFillHigh: boolean
   words: string
@@ -2219,10 +2221,17 @@ function planOf(
   const fill = known.fill ?? null
   const fillText = fill === null ? '' : `${Math.round(fill)}%`
   const session = known.session ?? null
-  const sessionText = session === null ? '' : (sessionLeftOf(session, known.sessionResets, now) ?? `${Math.round(session)}%`)
+  // At 100 the percentage says nothing and the wait does, so the time stands
+  // alone (owner, 2026-11-04). Below it the time follows the percentage.
+  const sessionLeft = session === null ? '' : sessionTimeOf(known.sessionResets, now)
+  const isWaitAlone = sessionLeft !== '' && Math.round(session ?? 0) >= 100
+  const sessionText = session === null ? '' : isWaitAlone ? sessionLeft : `${Math.round(session)}%`
+  const sessionTime = isWaitAlone ? '' : sessionLeft
   const isFillHigh = fill !== null && Math.round(fill) >= FILL_HIGH
   const fillCells =
-    (sessionText === '' ? 0 : sessionText.length + 4) + (fillText === '' ? 0 : fillText.length + 4)
+    (sessionText === '' ? 0 : sessionText.length + 4) +
+    (sessionTime === '' ? 0 : sessionTime.length + 1) +
+    (fillText === '' ? 0 : fillText.length + 4)
   const steps = [
     { isShort: false, hasFast, hasCommit: hasMain, hasUpdate: canUpdate },
     { isShort: true, hasFast, hasCommit: hasMain, hasUpdate: canUpdate },
@@ -2234,6 +2243,7 @@ function planOf(
     name: fullName,
     fill: fillText,
     session: sessionText,
+    sessionTime,
     isFillHigh,
     words: '',
     isWordsCut: false,
@@ -2282,6 +2292,7 @@ function planOf(
       name: fullName,
       fill: fillText,
       session: sessionText,
+      sessionTime,
       isFillHigh,
       words,
       isWordsCut: false,
@@ -2321,8 +2332,8 @@ function planOf(
 }
 
 // The keys of the buttons the plain row draws at this width, in order.
-function keysOf(known: ProjectBandFacts, state: ProjectBandBusy, columns: number): string[] {
-  const plan = planOf(known, state, columns)
+function keysOf(known: ProjectBandFacts, state: ProjectBandBusy, columns: number, now: number): string[] {
+  const plan = planOf(known, state, columns, false, now)
 
   return [
     ...askedOf(known).map((_word, at) => `asked-${at}`),
@@ -2410,22 +2421,20 @@ export function sessionTipOf(resetsAt: string | null | undefined, now: number): 
 }
 
 /**
- * At 100 the ring's number is the time left until the window resets, as
- * "1h, 20m" or "54m" (owner, 2026-11-04: at 100% the percentage says
- * nothing, the wait does). Null below 100, or when no future reset is known,
- * and the percentage shows.
+ * The time left until the window resets, as "2:34h", and under an hour as
+ * "24m" (owner, 2026-12-26). Empty when no future reset is known.
  */
-export function sessionLeftOf(percent: number, resetsAt: string | null | undefined, now: number | null): string | null {
+export function sessionTimeOf(resetsAt: string | null | undefined, now: number | null): string {
   const at = typeof resetsAt === 'string' ? Date.parse(resetsAt) : Number.NaN
 
-  if (Math.round(percent) < 100 || now === null || !Number.isFinite(at) || at <= now) {
-    return null
+  if (now === null || !Number.isFinite(at) || at <= now) {
+    return ''
   }
 
   const minutes = Math.ceil((at - now) / 60_000)
   const hours = Math.floor(minutes / 60)
 
-  return hours > 0 ? `${hours}h, ${minutes % 60}m` : `${minutes}m`
+  return hours > 0 ? `${hours}:${String(minutes % 60).padStart(2, '0')}h` : `${minutes}m`
 }
 
 export function sessionRing(percent: number): string {
@@ -2614,6 +2623,10 @@ function drawRow(table: Table, look: Look, acts: Acts): RenderElement | null {
               <table.Svg source={FIGURE_GAP_SVG} alt={FIGURE_GAP_ALT} width={FIGURE_GAP_PIXELS} height={8} />
             )}
             <Text>{plan.session}</Text>
+            {plan.sessionTime !== '' && table.Svg !== undefined && (
+              <table.Svg source={FIGURE_GAP_SVG} alt={FIGURE_GAP_ALT} width={FIGURE_GAP_PIXELS} height={8} />
+            )}
+            {plan.sessionTime !== '' && <Text>{plan.sessionTime}</Text>}
             {table.Svg !== undefined && drawTip(table, sessionTipOf(known.sessionResets, look.now))}
           </Box>
         )}
@@ -4057,7 +4070,7 @@ async function ringBack($: Dollar, wanted: readonly string[], columns: number): 
     return
   }
 
-  const drawn = keysOf(known, await read($, busy), columns)
+  const drawn = keysOf(known, await read($, busy), columns, await $.clock.now())
   const key = wanted.find(one => drawn.includes(one))
 
   if (key !== undefined) {

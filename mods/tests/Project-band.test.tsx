@@ -19,8 +19,8 @@ import type { Engine, MockClock } from 'claude-code/testing'
 import {
   buttonsOfConversation,
   changedPathsIn,
-  sessionLeftOf,
   sessionRing,
+  sessionTimeOf,
   sessionTipOf,
   wroteNothing,
 } from '../hooks/Project-band'
@@ -3658,18 +3658,45 @@ describe('the shortcut buttons', () => {
     expect(sessionTipOf('not a time', now)).toBe('Usage limit')
   })
 
-  // At 100 the number is the wait until the reset (owner, 2026-11-04).
-  test('at 100 the ring\'s number is the time left until the reset', () => {
+  test('the time left is written in hours, and in minutes under an hour', () => {
     const now = Date.UTC(2026, 10, 4, 20, 0, 0)
-    const in80 = new Date(now + 80 * 60_000).toISOString()
-    const in54 = new Date(now + 54 * 60_000).toISOString()
+    const left = (minutes: number) => sessionTimeOf(new Date(now + minutes * 60_000).toISOString(), now)
 
-    expect(sessionLeftOf(100, in80, now)).toBe('1h, 20m')
-    expect(sessionLeftOf(99.6, in54, now)).toBe('54m')
-    expect(sessionLeftOf(97, in80, now)).toBeNull()
-    expect(sessionLeftOf(100, null, now)).toBeNull()
-    expect(sessionLeftOf(100, new Date(now - 60_000).toISOString(), now)).toBeNull()
-    expect(sessionLeftOf(100, in80, null)).toBeNull()
+    expect([154, 24, 60, 65, 59, 300, 1, 0.2].map(left)).toEqual(['2:34h', '24m', '1:00h', '1:05h', '59m', '5:00h', '1m', '1m'])
+    expect([left(0), left(-1)]).toEqual(['', ''])
+    expect(sessionTimeOf(null, now)).toBe('')
+    expect(sessionTimeOf('not a time', now)).toBe('')
+    expect(sessionTimeOf(new Date(now + 60_000).toISOString(), null)).toBe('')
+  })
+
+  // The time stands right of the percentage and counts down by itself; at 100
+  // it stands alone (owner, 2026-11-04 and 2026-12-26).
+  onEachSurface('the time until the reset follows the percentage', async ($, on, surface) => {
+    const kit = install(on, { changed: 2, session: 13 })
+
+    kit.world.sessionResets = new Date(kit.clock.now() + 61 * 60_000).toISOString()
+    await start($, kit)
+
+    const ui = await bandOn($, surface)
+    const figures = async () =>
+      (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).filter(text => /^\d+(%|m|:\d\dh)$/.test(text))
+
+    expect(await figures()).toEqual(['13%', '1:01h'])
+    await kit.clock.advance(2 * 60_000)
+    await kit.clock.settle()
+    expect(await figures()).toEqual(['13%', '59m'])
+
+    kit.world.session = 100
+    await endTurn($, kit)
+    expect(await figures()).toEqual(['59m'])
+
+    // Past the reset the time is gone, never negative.
+    kit.world.session = 13
+    await endTurn($, kit)
+    await kit.clock.advance(60 * 60_000)
+    await kit.clock.settle()
+    expect(await figures()).toEqual(['13%'])
+    await ui.unmount()
   })
 
   onEachSurface('the ring\'s card carries the reset the engine reports', async ($, on, surface) => {

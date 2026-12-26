@@ -163,11 +163,13 @@ own window, in the desktop app and in the terminal, in every folder you open.
 
 **A percentage before the words**: how much of the account's five-hour window
 is used, the usage box's "Session limit", behind a small ring that fills with
-it. Six pixels sit between the ring and its number, twenty between the groups.
+it, and right after it the time until it resets, as `2:34h`, or `24m` under an
+hour. Six pixels sit between the ring, its number and the time, twenty between
+the groups.
 Resting the pointer on the dot or the ring shows its name above the bar:
 `Local server`, `Usage limit`; the ring's adds when the window resets, as
-`Usage limit · Resets 1hr, 20m · 23:40`. At 100 the ring's number turns into
-the wait itself, `1h, 20m`. It is absent off a subscription, and keeps its last
+`Usage limit · Resets 1hr, 20m · 23:40`. At 100 the time stands
+alone, `1:20h`. It is absent off a subscription, and keeps its last
 reading, from any window, until a new one lands or five hours pass. How full
 the conversation is shows only in the terminal, orange from 80, since the
 desktop app draws a meter of its own; there the two stand behind the letters
