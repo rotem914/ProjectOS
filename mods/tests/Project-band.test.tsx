@@ -3507,10 +3507,9 @@ describe('the shortcut buttons', () => {
       // 20 pixels between the groups: a 4-pixel spacer after the ring's
       // (owner, 2026-10-17).
       expect(pictures.filter(alt => alt === 'Gap')).toHaveLength(1)
-      // Six pixels between a picture and its number: a spacer after each
-      // picture, with no cell of gap (owner, 2026-10-17, two closer than the
-      // first eight).
-      expect(pictures.filter(alt => alt === 'Figure gap')).toHaveLength(1)
+      // Three pixels between the ring and its number: a spacer, with no cell
+      // of gap (owner, 2026-12-26; six before that).
+      expect((await ui.findAll({ type: 'Svg' })).filter(one => one.props.alt === 'Ring gap').map(one => one.props.width)).toEqual([3])
       const ring = (await ui.findAll({ type: 'Svg' })).find(one => one.props.alt === 'Session limit')
       expect(String(ring?.props.source)).toContain('<path d="M6 1.40A4.6 4.6 0 1 1')
       expect(ring?.props).toMatchObject({ width: 14, height: 14 })
@@ -3679,12 +3678,12 @@ describe('the shortcut buttons', () => {
 
     const ui = await bandOn($, surface)
     const figures = async () =>
-      (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).filter(text => /^\d+(%|m|:\d\dh)$/.test(text))
+      (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).filter(text => /^\d+(%|m$|:\d\dh$)/.test(text))
 
-    expect(await figures()).toEqual(['13%', '1:01h'])
+    expect(await figures()).toEqual(['13% \u00b7 1:01h'])
     await kit.clock.advance(2 * 60_000)
     await kit.clock.settle()
-    expect(await figures()).toEqual(['13%', '59m'])
+    expect(await figures()).toEqual(['13% \u00b7 59m'])
 
     kit.world.session = 100
     await endTurn($, kit)
@@ -3702,7 +3701,7 @@ describe('the shortcut buttons', () => {
     kit.world.session = 4
     kit.world.sessionResets = new Date(kit.clock.now() + 290 * 60_000).toISOString()
     await endTurn($, kit)
-    expect(await figures()).toEqual(['4%', '4:50h'])
+    expect(await figures()).toEqual(['4% \u00b7 4:50h'])
     await ui.unmount()
   })
 

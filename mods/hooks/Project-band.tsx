@@ -2230,7 +2230,7 @@ function planOf(
   const isFillHigh = fill !== null && Math.round(fill) >= FILL_HIGH
   const fillCells =
     (sessionText === '' ? 0 : sessionText.length + 4) +
-    (sessionTime === '' ? 0 : sessionTime.length + 1) +
+    (sessionTime === '' ? 0 : sessionTime.length + 3) +
     (fillText === '' ? 0 : fillText.length + 4)
   const steps = [
     { isShort: false, hasFast, hasCommit: hasMain, hasUpdate: canUpdate },
@@ -2379,9 +2379,7 @@ const SERVER_TIP = 'Local server'
 const SESSION_TIP = 'Usage limit'
 const TIP_BACKGROUND = '#383838'
 const TIP_COLOR = '#D4D4D4'
-// The spacing of the figures (owner, 2026-10-17): 6 pixels between a picture
-// and its number, a 6-pixel spacer and no gap (8 at first, one cell of gap,
-// then two closer on sight); 20 between the groups, and between the server
+// The spacing of the figures (owner, 2026-10-17): 20 between the groups, and between the server
 // dot and the ring, which is a cell of gap on each side of a 4-pixel spacer.
 // A spacer is a transparent drawing, since a box of nothing draws with no
 // width and a margin comes in whole cells; the terminal has no pictures and
@@ -2393,9 +2391,11 @@ const spacerSvg = (pixels: number): string =>
 const GROUP_GAP_PIXELS = 4
 const GROUP_GAP_SVG = spacerSvg(GROUP_GAP_PIXELS)
 const GROUP_GAP_ALT = 'Gap'
-const FIGURE_GAP_PIXELS = 6
-const FIGURE_GAP_SVG = spacerSvg(FIGURE_GAP_PIXELS)
-const FIGURE_GAP_ALT = 'Figure gap'
+// Between the ring and its number: 3, half of the 6 it was (owner,
+// 2026-12-26). The ring's drawing adds a pixel and a half of empty edge.
+const RING_GAP_PIXELS = 3
+const RING_GAP_SVG = spacerSvg(RING_GAP_PIXELS)
+const RING_GAP_ALT = 'Ring gap'
 
 /** A ring, faint, with an arc from the top filled to `percent` of the way round. */
 /**
@@ -2620,13 +2620,11 @@ function drawRow(table: Table, look: Look, acts: Acts): RenderElement | null {
               <Text>S:</Text>
             )}
             {table.Svg !== undefined && (
-              <table.Svg source={FIGURE_GAP_SVG} alt={FIGURE_GAP_ALT} width={FIGURE_GAP_PIXELS} height={8} />
+              <table.Svg source={RING_GAP_SVG} alt={RING_GAP_ALT} width={RING_GAP_PIXELS} height={8} />
             )}
-            <Text>{plan.session}</Text>
-            {plan.sessionTime !== '' && table.Svg !== undefined && (
-              <table.Svg source={FIGURE_GAP_SVG} alt={FIGURE_GAP_ALT} width={FIGURE_GAP_PIXELS} height={8} />
-            )}
-            {plan.sessionTime !== '' && <Text>{plan.sessionTime}</Text>}
+            {/* One run of words, so the dot sits evenly between the two
+                (owner, 2026-12-26). */}
+            <Text>{[plan.session, plan.sessionTime].filter(words => words !== '').join(' \u00b7 ')}</Text>
             {table.Svg !== undefined && drawTip(table, sessionTipOf(known.sessionResets, look.now))}
           </Box>
         )}
