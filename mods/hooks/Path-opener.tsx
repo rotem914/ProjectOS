@@ -28,6 +28,16 @@ import type { EngineInterface, On, RenderElement } from 'claude-code'
 const OPEN_MS = 15_000
 const LONG_TOAST_MS = 8_000
 
+// The gap between the box and its buttons (owner, 2026-12-26: 10 pixels, they
+// stood stuck together). A margin comes in whole cells and an empty drawing
+// is drawn with no size, so it is one transparent rectangle, as the row above
+// the message box does it. The terminal has no pictures and keeps none.
+const GAP_PIXELS = 10
+const GAP_SVG =
+  `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="${GAP_PIXELS}" viewBox="0 0 8 ${GAP_PIXELS}">` +
+  `<rect width="8" height="${GAP_PIXELS}" fill="#000000" fill-opacity="0"/>` +
+  '</svg>'
+
 const PAGE = /\.html?$/i
 const PROGRAM = /\.(?:exe|msi)$/i
 const SCRIPT =
@@ -189,7 +199,9 @@ export function registerPathOpener(on: On): void {
       ),
     )
     const boxed = new Set(pieces.flatMap(({ path }, at) => (path !== null && kinds[at] === 'dir' ? [plain(path)] : [])))
-    const { Box, Button } = $.ui.resolve(e)
+    const table = $.ui.resolve(e)
+    const { Box, Button } = table
+    const Svg = e.surface !== 'terminal' && 'Svg' in table ? table.Svg : undefined
     const drawn: RenderElement[] = []
     let waiting: string | null = null
     let hasButtons = false
@@ -215,6 +227,9 @@ export function registerPathOpener(on: On): void {
 
       if (openings.length > 0) {
         hasButtons = true
+        if (Svg !== undefined) {
+          drawn.push(<Svg source={GAP_SVG} alt="Gap" width={8} height={GAP_PIXELS} />)
+        }
         drawn.push(
           <Box flexDirection="row" flexWrap="wrap" gap={1}>
             {openings.map(({ label, path }, one) => (

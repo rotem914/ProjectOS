@@ -152,6 +152,8 @@ describe('the buttons, through the engine', () => {
       type: 'Box',
       children: [
         { type: 'engine', ref: 1 },
+        // Ten pixels between the box and its buttons, where pictures draw.
+        ...(surface === 'desktop' ? [{ type: 'Svg', props: { height: 10 } }] : []),
         { type: 'Box', children: [{ type: 'Button' }, { type: 'Button' }] },
         { type: 'engine', ref: 2 },
       ],
