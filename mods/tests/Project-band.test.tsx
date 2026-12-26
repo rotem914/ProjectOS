@@ -3742,10 +3742,9 @@ describe('the shortcut buttons', () => {
     await ui.unmount()
   })
 
-  // More's rows sit as far apart as its buttons: on the desktop each button
-  // carries a spacer above it (owner, 2026-11-04); the terminal keeps its row
-  // of gap and has no pictures.
-  onEachSurface('More\'s buttons carry a spacer above them on the desktop', async ($, on, surface) => {
+  // The desktop app spaces rows of buttons by itself, and a spacer above each
+  // one pushed them below the name (owner, 2026-12-26).
+  onEachSurface('nothing stands above More\'s buttons', async ($, on, surface) => {
     const kit = install(on, { changed: 2 })
 
     await start($, kit)
@@ -3754,13 +3753,8 @@ describe('the shortcut buttons', () => {
 
     await ui.press({ key: 'more' })
 
-    const buttons = await buttonsOn(ui)
-    const spacers = (await ui.findAll({ type: 'Svg' })).filter(one => one.props.alt === 'Row gap')
-
-    expect(spacers).toHaveLength(surface === 'desktop' ? buttons.length : 0)
-    if (surface === 'desktop') {
-      expect(spacers[0]?.props).toMatchObject({ width: 1, height: 5 })
-    }
+    expect((await buttonsOn(ui)).length).toBeGreaterThan(1)
+    expect((await ui.findAll({ type: 'Svg' })).map(one => one.props.alt)).not.toContain('Row gap')
     await ui.unmount()
   })
 
