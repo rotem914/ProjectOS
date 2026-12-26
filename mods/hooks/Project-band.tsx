@@ -113,9 +113,6 @@ const MORE_LABEL = '\u22ee'
 // "Go visual QA" on its button (owner, 2026-10-04).
 const VISUAL_SHORTCUT = 'GO visual qa'
 const VISUAL_LABEL = 'Go visual QA'
-// Deep research is not a kit phrase but a command of Claude Code itself. Its
-// button sits in the More list wherever this Claude Code offers the command,
-// and a press runs it as /deep-research typed by the owner (2026-10-04).
 // The kit's update reads "Update Kit" on its button (owner, 2026-10-04). A
 // project installed from a kit older than the shortcut carries the kit but
 // not the phrase, and could never ask for the update that would bring it. So
@@ -130,10 +127,7 @@ const UPDATE_BY_LINK =
   'Update this project to the newest ProjectOS kit: fetch https://github.com/rotem914/ProjectOS and follow the "Go update kit" steps in its CLAUDE.md.'
 const KIT_VERSION_FILE = 'project-os/Kit-version.json'
 const KIT_MARKERS = ['project-os/Hooks-settings.json', 'project-os/hooks-settings.json']
-const RESEARCH_SHORTCUT = '/deep-research'
-const RESEARCH_COMMAND = 'deep-research'
-const RESEARCH_LABEL = 'Deep Research'
-// Compact is a command of Claude Code too, and sits in the More list of every
+// Compact is a command of Claude Code itself, and sits in the More list of every
 // project that carries the kit, at all times (owner, 2026-11-04: a permanent
 // Compact button there, after the one beside the fill was taken out the same
 // day). A press runs it as /compact typed by the owner, and the row reads the
@@ -2057,7 +2051,7 @@ function buttonTextOf(
     return COMPACT_LABEL
   }
 
-  return phrase === RESEARCH_SHORTCUT ? RESEARCH_LABEL : phrase
+  return phrase
 }
 
 // Go commit carries the count of files waiting, after a middle dot (owner,
@@ -2181,7 +2175,6 @@ function planOf(
             (phrase !== CONVERSATION_SHORTCUT || !isTalking) &&
             known.shortcuts.includes(phrase),
         ),
-        ...(known.hasResearch === true ? [RESEARCH_SHORTCUT] : []),
         ...(known.hasKit === true ? [COMPACT_SHORTCUT] : []),
         // The kit's update is offered only while one waits, and it comes
         // last, so it sits beside the button that closes the list (owner,
@@ -3632,10 +3625,10 @@ async function kitPartOf(
   folder: string,
 ): Promise<
   Required<
-    Pick<ProjectBandFacts, 'shortcuts' | 'isUpdateByLink' | 'hasKit' | 'kitCommit' | 'hasResearch'>
+    Pick<ProjectBandFacts, 'shortcuts' | 'isUpdateByLink' | 'hasKit' | 'kitCommit'>
   >
 > {
-  const [listed, hasKit, kitCommit, hasResearch] = await Promise.all([
+  const [listed, hasKit, kitCommit] = await Promise.all([
     shortcutsOf($, [kit, folder]),
     // The kit's marker file, in either spelling.
     Promise.all(
@@ -3664,11 +3657,6 @@ async function kitPartOf(
       },
       () => null,
     ).catch(() => null),
-    // A Claude Code that cannot list its commands offers no such button.
-    $.command.list().then(
-      listed => listed.some(one => one.name === RESEARCH_COMMAND),
-      () => false,
-    ),
   ])
   // A project that carries the kit gets the update button, phrase or not.
   const isUpdateByLink = hasKit && !listed.includes(UPDATE_SHORTCUT)
@@ -3676,7 +3664,7 @@ async function kitPartOf(
     ? SHORTCUTS.filter(phrase => phrase === UPDATE_SHORTCUT || listed.includes(phrase))
     : listed
 
-  return { shortcuts, isUpdateByLink, hasKit, kitCommit, hasResearch }
+  return { shortcuts, isUpdateByLink, hasKit, kitCommit }
 }
 
 // The repository the session is in: the branch, its online copy, the
@@ -4165,23 +4153,6 @@ async function submitShortcut($: Dollar, phrase: string, columns: number): Promi
         })
       } finally {
         await refresh($)
-      }
-    })
-
-    return
-  }
-
-  // Deep research is a command, not words for the model: it is run as the
-  // owner typing /deep-research would run it, and asks him for its topic.
-  if (phrase === RESEARCH_SHORTCUT) {
-    inBackground($, 'running /deep-research failed', async () => {
-      try {
-        await $.command.run({ command: RESEARCH_COMMAND })
-      } catch (error) {
-        note($, 'running /deep-research failed', error)
-        $.ui.toast('Could not run /deep-research. Type it in the message box instead.', {
-          timeoutMs: LONG_TOAST_MS,
-        })
       }
     })
 

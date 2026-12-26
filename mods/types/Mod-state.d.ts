@@ -134,11 +134,6 @@ export type ProjectBandFacts = {
    */
   server?: 'up' | 'down' | null
   /**
-   * True where this Claude Code offers the /deep-research command, so the
-   * More list can carry a button for it. No such key reads the same as false.
-   */
-  hasResearch?: boolean
-  /**
    * True where the project carries the kit (its marker file) while its
    * CLAUDE.md has no `Go update kit` heading yet: an install older than that
    * shortcut. The update button is then shown anyway, and sends the whole

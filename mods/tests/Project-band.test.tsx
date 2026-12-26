@@ -3981,10 +3981,9 @@ describe('Update Kit', () => {
     await endTurn($, kit)
     await ui.press({ key: 'more' })
 
-    // After every shortcut and Deep Research: beside the X.
-    expect((await buttonsOn(ui)).slice(-4)).toEqual([
+    // After every shortcut: beside the X.
+    expect((await buttonsOn(ui)).slice(-3)).toEqual([
       'Go code review',
-      'Deep Research',
       'Update Kit \u00b7 1',
       'X',
     ])
@@ -4075,30 +4074,11 @@ describe('Update Kit', () => {
   })
 })
 
+// The button was taken out (owner, 2026-12-26). The command itself is Claude
+// Code's own and is still typed.
 describe('Deep Research', () => {
-  onEachSurface('sits last in More where the command is offered, and a press runs it', async ($, on, surface) => {
+  onEachSurface('has no button, even where the command is offered', async ($, on, surface) => {
     const kit = install(on, { offered: ['compact', 'deep-research'] })
-
-    await start($, kit)
-
-    const ui = await bandOn($, surface)
-
-    await ui.press({ key: 'more' })
-
-    const listed = await buttonsOn(ui)
-
-    expect(listed.slice(-2)).toEqual(['Deep Research', 'X'])
-    await ui.press({ key: '/deep-research' })
-    await kit.clock.settle()
-    expect(kit.world.commands).toEqual(['deep-research'])
-    expect(kit.world.prompts).toEqual([])
-    // The list has done its job and the row is back.
-    expect(await buttonsOn(ui)).toContain('\u22ee')
-    await ui.unmount()
-  })
-
-  onEachSurface('is not offered where Claude Code has no such command', async ($, on, surface) => {
-    const kit = install(on)
 
     await start($, kit)
 
