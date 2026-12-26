@@ -39,6 +39,7 @@ Push to live, the guard now asks even you for ID 🔒
 ### 22 · Labels in a stacked point
 
 Inside a stacked point (rule 10), each label is bold, with a blank line above it (rule 4).
+Its lines stand right under it, with no blank line between them.
 
 ### 23 · A figure the owner must define is asked in the owner's words
 

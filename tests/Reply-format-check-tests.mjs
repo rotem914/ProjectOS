@@ -517,6 +517,72 @@ test('rule 8: the assistant\'s own "and pick", a lead-in question and a quoted q
   }
 });
 
+// "Labels in a stacked point", its second sentence (owner, 2026-12-26).
+{
+  const LABEL_RULE = /^### (\d+) \u00b7 Labels in a stacked point$/m.exec(kitRules('Conversations-2.md'))?.[1];
+  const loose = (reply, options) => flags(reply, `Rule ${LABEL_RULE} (a label's lines`, options);
+
+  // The two chats of 2026-12-26, side by side: one spread out, one as calibrated.
+  const spread = [
+    '----', '', '**1 \u00b7 Phone visits lose their time**', '',
+    '**Finding:**', '', 'Only one source was checked before.', '', 'Three in four get zero.', '',
+    '**Proposal:**', '', 'Prove it on a phone first.', '', '**Your workflow:**', '', 'Open one link.',
+  ].join('\n');
+  const tight = [
+    '----', '**1 \u00b7 Phone visits lose their time**', '',
+    '**Finding:**', 'Only one source was checked before.', 'Three in four get zero.', '',
+    '**Proposal:**', 'Prove it on a phone first.', '', '**Your workflow:**', 'Open one link.',
+  ].join('\n');
+  const block = (finding, proposal = 'Prove it on a phone first.') =>
+    `----\n**1 \u00b7 A point**\n\n**Finding:**\n${finding}\n\n**Proposal:**\n${proposal}\n\n**Your workflow:**\nNo change.`;
+
+  test('labels: a point with a blank line between every two lines is spread out', () => {
+    const r = check(spread);
+
+    assert.match(r.note, new RegExp(`^Rule ${LABEL_RULE} \\(a label's lines stand right under it\\)`, 'm'));
+    assert.match(r.note, / {2}- Finding: a blank line stands above "Only one source was checked before\."/);
+    assert.equal(loose(spread.replace(/\*\*(Finding|Proposal|Your workflow):\*\*/g, '$1:')), true, 'plain labels too');
+    assert.equal(loose(spread.replace(/\n\n/g, '\n\n&nbsp;\n\n')), true, 'a gap line is a gap');
+  });
+
+  test('labels: the same point with its lines glued under each label is clean', () => {
+    assert.equal(check(tight).note, '');
+  });
+
+  test('labels: one blank line between two lines of a block is a gap too', () => {
+    assert.equal(loose(block('Only one source was checked before.\n\nThree in four get zero.')), true);
+    assert.equal(loose(block('It loses time.', 'Prove it first.\n\nThen choose.')), true);
+  });
+
+  test('labels: what opens a part of its own, or takes its own room, may have a blank line above it', () => {
+    for (const reply of [
+      block('It reads two ways.', 'Add one sentence.\n\nNow:\nOne line.\n\nAfter:\nOne line.\n*And another.*'),
+      block('It reads two ways.', 'Add one sentence.\n\n**Rule 10**\nOne line.\n\nAnother line.'),
+      block('Run this:\n\n```\nnpm run check\n```\n\nIt goes red.'),
+      block('Three pages lose it.\n\n- The first.\n- The second.'),
+      '----\n**1 \u00b7 A point**\n\n**Finding:**\n\n```\nnpm run check\n```\n\n**Proposal:**\n\n- Fix it.\n\n**Your workflow:**\nNo change.',
+      `${tight}\n\nThe phone surprised me most.\n\n----\n# Next\n\nSay \`Fix\` and I fix it.`,
+      `${tight}\n\n**2 \u00b7 The next point**`,
+    ]) {
+      assert.equal(loose(reply), false, reply);
+    }
+  });
+
+  test('labels: read by the project\'s own labels, its own number, and only where the rule says it', () => {
+    const second = filled(kitRules('Conversations-2.md'));
+    const older = project({ second: second.replace(/^Its lines stand right under it.*\n/m, '') });
+
+    assert.equal(check(spread, { root: older }).note, '');
+
+    const renamed = project({
+      main: filled(kitRules('Conversations.md')).replace('`Finding:`, `Proposal:`', '`Issue:`, `Fix:`'),
+      second: second.replace(`### ${LABEL_RULE} `, '### 48 '),
+    });
+
+    assert.equal(flags(spread.replace('Finding:', 'Issue:').replace('Proposal:', 'Fix:'), 'Rule 48 (a label', { root: renamed }), true);
+  });
+}
+
 // "The Say words close the reply" (owner, 2026-12-26). The number is read from
 // the rules, so a kit that adds a rule above it needs no change here.
 const SAY_RULE = /^### (\d+) \u00b7 The Say words close the reply$/m.exec(kitRules('Conversations-2.md'))?.[1];

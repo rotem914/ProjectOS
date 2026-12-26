@@ -33,6 +33,7 @@
 //   - the words in one line
 //   - a divider directly above every `# H1`
 //   - a divider above every bold point headline of a stacked list
+//   - a label's lines right under it, with no blank line between them
 //   - one sentence per line
 //   - two asks in the closing section as a numbered list
 //   - every Say word at the end of the reply, with nothing left to read after it
@@ -172,6 +173,8 @@ export function readReplyRules(text) {
   // one of them stands where rule 10's first label does.
   const openers = [...text.matchAll(/`([^`\n]{1,30}:)`[ \t]+opens a point\b/g)].map((m) => m[1]);
   const labels = [[...new Set([first, ...openers])], second];
+  const everyLabel = [...new Set([...labels.flat(), ...named])];
+  const tight = find(text, /\blines stand right under it, with no blank line between them\b/i);
   const paths = find(text, /\bFULL\b[^\n]{0,40}\bpath\b/);
   const routes = find(text, /\bFULL\b[^\n]{0,40}\b(?:address|URL)\b/);
 
@@ -194,6 +197,7 @@ export function readReplyRules(text) {
       : null,
     h1Divider: find(text, /directly above every\s+`# H1`/),
     pointDivider: point ? { ...point, labels } : null,
+    tightLabels: tight ? { ...tight, labels: everyLabel } : null,
     // The rule's own sentence: the bare words also sit inside rule 10.
     oneSentence: find(text, /\bone sentence per line, never two\b/i),
     numberedAsks: (() => {
@@ -644,6 +648,62 @@ export function unnumberedAsks({ lines, skipped }, labels = DEFAULT_LABELS) {
     : null;
 }
 
+// "Labels in a stacked point", its second sentence (owner, 2026-12-26). Two new
+// chats got the same rules and one of them put a blank line between every two
+// lines of its points, which the words of the rule allowed; the example that
+// shows the look is cut from what a new chat receives.
+//
+// Read: a blank line right under a label, and one between the lines after it,
+// up to the next label. Left alone: a box, a list, a table or a quote, which
+// takes its own room; all that follows a bold line or a lead-in inside the
+// block ("Now:", "After:"), which opens a part of its own; and what stands past
+// the first line of a point's last label, since the line that closes the reply
+// may stand there.
+/** The labels whose lines are spread out, each with the line a gap stands above. */
+export function looseLabels({ lines, skipped }, labels = DEFAULT_LABELS) {
+  const label = labelLine(labels);
+  const at = (i) => lines[i].trim();
+  const isBlank = (i) => !skipped[i] && (at(i) === '' || isGap(at(i)));
+  const isLabel = (i) => !skipped[i] && label.test(at(i));
+  const isStop = (i) =>
+    isLabel(i) || (!skipped[i] && (isDivider(at(i)) || isHeading(at(i)) || /^\*\*.+\*\*$/.test(at(i))));
+  const ownRoom = (i) => skipped[i] || LIST_MARKER.test(at(i)) || /^[|>]/.test(at(i));
+  const isLeadIn = (i) => /:[*_]*$/.test(at(i));
+  const loose = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!isLabel(i)) continue;
+
+    let first = i + 1;
+
+    while (first < lines.length && isBlank(first)) first += 1;
+
+    if (first >= lines.length || isStop(first) || ownRoom(first)) continue;
+
+    let gap = first > i + 1 ? first : -1;
+    let stop = first;
+
+    while (stop < lines.length && !isStop(stop)) stop += 1;
+
+    if (gap === -1 && stop < lines.length && isLabel(stop)) {
+      for (let k = first; k < stop && !ownRoom(k) && !isLeadIn(k); k += 1) {
+        if (!isBlank(k)) continue;
+
+        let next = k;
+
+        while (next < stop && isBlank(next)) next += 1;
+
+        if (next < stop && !ownRoom(next) && !isLeadIn(next)) gap = next;
+        break;
+      }
+    }
+
+    if (gap !== -1) loose.push(`${at(i).replace(/\*/g, '')} a blank line stands above "${at(gap)}"`);
+  }
+
+  return loose;
+}
+
 // "The Say words close the reply" (owner, 2026-12-26): a findings list gave
 // each point's word inside the point, with the rest of the reply still to
 // read, and an owner decides once it is all read.
@@ -866,6 +926,18 @@ export function noteFor(reply, asked, rules, context) {
       parts.push(
         `${ruleName(rules.pointDivider.number)} (a ---- divider above every bold point headline), these points have none, ` +
           `so each one runs into the line before it:\n${listed(bad)}`,
+      );
+    }
+  }
+
+  if (rules.tightLabels) {
+    const bad = looseLabels(view, rules.tightLabels.labels);
+
+    if (bad.length) {
+      parts.push(
+        `${ruleName(rules.tightLabels.number)} (a label's lines stand right under it), these points are spread out, so ` +
+          `every gap looks the same and no block stands out:\n${listed(bad)}\n` +
+          'Next reply: the label, its lines glued under it, and a blank line only above the next label.',
       );
     }
   }
